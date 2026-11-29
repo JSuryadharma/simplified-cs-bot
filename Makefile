@@ -44,19 +44,22 @@ backup-workflow:
 	$(COMPOSE) cp n8n:/tmp/wf-backup-$$ts backups/workflows_$$ts && \
 	ls -l backups/workflows_$$ts && echo "Backup workflow: backups/workflows_$$ts"
 
-# Impor + publish ulang workflow gabungan ke n8n, lalu restart agar aktif.
-# Selalu backup workflow yang sedang jalan dulu (backup-workflow); impor batal kalau backup gagal.
+# Impor + publish ulang semua workflow ke n8n (workflow utama + follow up order), lalu restart
+# sekali agar aktif. Selalu backup workflow yang sedang jalan dulu (backup-workflow); impor batal
+# kalau backup gagal. Edit lewat UI n8n ikut tertimpa: ekspor dulu (make export-workflow) bila perlu.
+FOLLOWUP_FILE = workflows/follow-up-order.json
+FOLLOWUP_ID = follow-up-order
 import: backup-workflow
 	$(COMPOSE) exec n8n n8n import:workflow --input=/$(WORKFLOW_FILE)
+	$(COMPOSE) exec n8n n8n import:workflow --input=/$(FOLLOWUP_FILE)
 	$(COMPOSE) exec n8n n8n publish:workflow --id=$(WORKFLOW_ID)
+	$(COMPOSE) exec n8n n8n publish:workflow --id=$(FOLLOWUP_ID)
 	$(COMPOSE) restart n8n
 
-# Impor + publish workflow follow up order (cron, workflows/follow-up-order.json). Terpisah dari
-# `make import` supaya workflow utama tidak ikut ditimpa. Backup semua workflow dulu.
-FOLLOWUP_FILE = workflows/follow-up-order.json
+# Hanya workflow follow up order (workflow utama tidak disentuh).
 import-followup: backup-workflow
 	$(COMPOSE) exec n8n n8n import:workflow --input=/$(FOLLOWUP_FILE)
-	$(COMPOSE) exec n8n n8n publish:workflow --id=follow-up-order
+	$(COMPOSE) exec n8n n8n publish:workflow --id=$(FOLLOWUP_ID)
 	$(COMPOSE) restart n8n
 
 # Ekspor workflow terbaru dari n8n ke workflows/wa-admin-lengkap.json (untuk di-commit).
