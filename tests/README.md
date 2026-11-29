@@ -69,3 +69,13 @@ node tests/follow-up-order.test.mjs
 ```
 
 Lihat `docs/FOLLOW-UP.md`.
+
+## Tes balas tiket dengan gambar
+
+Dashboard bisa melampirkan gambar (aset knowledge JPG/PNG atau upload, maks 5 MB) saat membalas
+tiket. Kode node ada di `workflows/snippets/validasi-perintah-owner.js` dan
+`workflows/snippets/siapkan-kirim-jawaban.js` (tempel ulang ke node dengan nama yang sama bila diubah).
+
+```bash
+node tests/owner-reply-image.test.mjs
+```
