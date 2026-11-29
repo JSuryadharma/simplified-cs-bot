@@ -243,6 +243,43 @@ test('validasi kirim: secret wajib, hanya text/template ke nomor valid', () => {
   assert.equal(cekKirim({ 'x-dashboard-secret': 's3cret' }, { payload: { ...text, type: 'image' } }).ok, false);
 });
 
+test('pengaturan: angka wajib bilangan bulat, kosong ditolak', () => {
+  const ok = { enabled: true, after_days: '3', max: 2, hours_start: '9', hours_end: '19', template: 'follow_up_order', template_lang: 'id' };
+  assert.deepEqual(F.validateSettings(ok).value, { enabled: true, after_days: 3, max: 2, hours_start: 9, hours_end: 19, template: 'follow_up_order', template_lang: 'id' });
+  for (const bad of ['2.01', 2.01, '2,5', '3e1', '-1', '0', '61', 'tiga']) {
+    assert.ok(F.validateSettings({ ...ok, after_days: bad }).error, `after_days ${bad} ditolak`);
+  }
+  assert.ok(F.validateSettings({ ...ok, max: '1.5' }).error);
+  assert.ok(F.validateSettings({ ...ok, hours_end: '' }).error, 'kosong ditolak');
+  assert.ok(F.validateSettings({ ...ok, hours_start: 9, hours_end: 9 }).error, 'jam sama ditolak');
+  assert.equal(F.validateSettings({ ...ok, template_lang: '' }).value.template_lang, 'id');
+});
+
+test('pengaturan: default .env dan nilai tersimpan lama yang desimal', () => {
+  const df = F.envDefaults({ FOLLOWUP_AFTER_DAYS: '2.5', FOLLOWUP_MAX: '2', FOLLOWUP_HOURS: '8-20' });
+  assert.equal(df.after_days, 3, '.env desimal diganti bawaan');
+  assert.equal(df.max, 2);
+  assert.deepEqual([df.hours_start, df.hours_end], [8, 20]);
+  assert.equal(df.template_lang, 'id');
+  const eff = F.effectiveSettings(df, { after_days: 2.01, max: 4, hours_start: 10, hours_end: 10, enabled: false });
+  assert.equal(eff.after_days, 3, 'nilai lama 2.01 diabaikan');
+  assert.equal(eff.max, 4);
+  assert.deepEqual([eff.hours_start, eff.hours_end], [8, 20], 'jam sama diabaikan');
+  assert.equal(eff.enabled, false);
+});
+
+test('form Pengaturan: input bilangan bulat dan terisi nilai yang berlaku', () => {
+  const html = read('../dashboard/public/index.html');
+  for (const id of ['fuDays', 'fuMax', 'fuStart', 'fuEnd']) {
+    const tag = html.match(new RegExp('<input[^>]*id="' + id + '"[^>]*>'))[0];
+    assert.match(tag, /step="1"/, id + ' step 1');
+    assert.match(tag, /data-int/, id + ' hanya digit');
+    assert.match(tag, /required/, id + ' wajib');
+  }
+  assert.doesNotMatch(html, /step="any"/);
+  assert.match(html, /fillSettings\(d\.settings \|\| df\)/, 'form diisi nilai yang berlaku');
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try { await fn(); console.log('ok  ', name); } catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }

@@ -32,6 +32,81 @@ export function shouldRunNow(settings, tz, date = new Date()) {
   return dalam ? { run: true, reason: '' } : { run: false, reason: `di luar jam kirim ${mulai}-${selesai} (sekarang jam ${jam})` };
 }
 
+// ---------- Pengaturan follow up (menu Pengaturan) ----------
+// Semua angka bilangan bulat. Batas yang sama dipakai form dashboard (min/max input).
+export const SETTING_LIMITS = {
+  after_days: { min: 1, max: 60, label: 'Follow up setelah (hari)' },
+  max: { min: 0, max: 10, label: 'Maksimal follow up' },
+  hours_start: { min: 0, max: 23, label: 'Jam kirim mulai' },
+  hours_end: { min: 1, max: 24, label: 'Jam kirim sampai' },
+};
+const FALLBACK = { enabled: true, after_days: 3, max: 1, hours_start: 9, hours_end: 19, template: '', template_lang: 'id' };
+export const SETTING_KEYS = Object.keys(FALLBACK);
+
+// Bilangan bulat dari angka atau teks angka ("3"); selain itu (2.01, "2,5", "", "3e1") -> NaN
+export function toInt(x) {
+  if (typeof x === 'number') return Number.isInteger(x) ? x : NaN;
+  const s = String(x ?? '').trim();
+  return /^\d+$/.test(s) ? Number(s) : NaN;
+}
+const inRange = (k, n) => Number.isInteger(n) && n >= SETTING_LIMITS[k].min && n <= SETTING_LIMITS[k].max;
+const validTemplate = (t) => /^[a-z0-9_]{1,512}$/.test(t);
+const validLang = (l) => /^[a-z]{2,3}(_[A-Z]{2})?$/.test(l);
+
+// Default dari .env; nilai .env yang tidak valid (mis. desimal) diganti nilai bawaan.
+export function envDefaults(env = {}) {
+  const d = { ...FALLBACK };
+  if (env.FOLLOWUP_ENABLED !== undefined && String(env.FOLLOWUP_ENABLED).trim() !== '') d.enabled = !OFF.test(String(env.FOLLOWUP_ENABLED).trim());
+  const pick = (k, raw) => { const n = toInt(raw); if (inRange(k, n)) d[k] = n; };
+  pick('after_days', env.FOLLOWUP_AFTER_DAYS);
+  pick('max', env.FOLLOWUP_MAX);
+  const hours = String(env.FOLLOWUP_HOURS || '').match(/^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$/);
+  if (hours && Number(hours[1]) !== Number(hours[2])) { pick('hours_start', hours[1]); pick('hours_end', hours[2]); }
+  const template = String(env.WA_FOLLOWUP_TEMPLATE || '').trim();
+  if (validTemplate(template)) d.template = template;
+  const lang = String(env.WA_FOLLOWUP_TEMPLATE_LANG || '').trim();
+  if (validLang(lang)) d.template_lang = lang;
+  return d;
+}
+
+// Nilai yang berlaku = default .env ditimpa nilai tersimpan yang valid. Nilai tersimpan lama yang
+// tidak valid (mis. 2.01 dari versi sebelumnya) diabaikan sehingga memakai default.
+export function effectiveSettings(defaults, saved = {}) {
+  const e = { ...defaults };
+  const s = saved && typeof saved === 'object' ? saved : {};
+  if (typeof s.enabled === 'boolean') e.enabled = s.enabled;
+  for (const k of Object.keys(SETTING_LIMITS)) {
+    const n = toInt(s[k]);
+    if (inRange(k, n)) e[k] = n;
+  }
+  if (typeof s.template === 'string' && (s.template.trim() === '' || validTemplate(s.template.trim()))) e.template = s.template.trim() || defaults.template;
+  if (typeof s.template_lang === 'string' && validLang(s.template_lang.trim())) e.template_lang = s.template_lang.trim();
+  if (e.hours_start === e.hours_end) { e.hours_start = defaults.hours_start; e.hours_end = defaults.hours_end; }
+  return e;
+}
+
+// Validasi isian menu Pengaturan -> { value } atau { error }. Semua angka wajib bilangan bulat.
+export function validateSettings(body = {}) {
+  const v = {};
+  const errors = [];
+  for (const [k, lim] of Object.entries(SETTING_LIMITS)) {
+    const raw = body[k];
+    if (raw === undefined || raw === null || String(raw).trim() === '') { errors.push(`${lim.label} wajib diisi`); continue; }
+    const n = toInt(raw);
+    if (!inRange(k, n)) errors.push(`${lim.label} harus bilangan bulat ${lim.min}-${lim.max}`);
+    else v[k] = n;
+  }
+  if (v.hours_start !== undefined && v.hours_start === v.hours_end) errors.push('Jam kirim mulai dan sampai tidak boleh sama');
+  v.enabled = body.enabled === true || body.enabled === 'true';
+  const template = String(body.template ?? '').trim();
+  if (template && !validTemplate(template)) errors.push('Nama template hanya huruf kecil, angka, dan garis bawah (seperti di WhatsApp Manager)');
+  v.template = template;
+  const lang = String(body.template_lang ?? '').trim() || 'id';
+  if (!validLang(lang)) errors.push('Kode bahasa template mis. id atau en_US');
+  v.template_lang = lang;
+  return errors.length ? { error: errors.join('. ') } : { value: v };
+}
+
 export function sendMode(lead, settings) {
   if (lead.within_24h) return 'text';
   return String(settings.template || '').trim() ? 'template' : 'none';

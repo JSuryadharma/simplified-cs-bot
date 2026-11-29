@@ -42,15 +42,16 @@ selesai/tidak jadi. Percobaan yang gagal tidak diulang sebelum lewat N hari lagi
 
 Semua pengaturan follow up diubah dari dashboard, tab **Pengaturan** -> *Follow up order*, dan
 langsung berlaku di pengecekan berikutnya (tanpa restart). Disimpan di tabel `bot.settings`
-(key `followup`) dan dibaca backend dashboard lewat `rpc/get_settings`. Kolom yang dikosongkan memakai
-default dari `.env`:
+(key `followup`) dan dibaca backend dashboard lewat `rpc/get_settings`. Form selalu terisi nilai yang
+sedang berlaku; tombol **Kembalikan ke default** mengisi default dari `.env`. Semua angka bilangan bulat
+(desimal ditolak di form dan di backend; nilai lama yang desimal diabaikan dan memakai default):
 
 | Di menu Pengaturan | Default (.env) | Nilai awal | Arti |
 |---|---|---|---|
 | Follow up otomatis | `FOLLOWUP_ENABLED` | `true` | Scheduler mengirim otomatis. Tombol "Follow up sekarang" tetap jalan walau mati. |
-| Follow up setelah N hari | `FOLLOWUP_AFTER_DAYS` | `3` | Hari tanpa aktivitas (boleh desimal, mis. `0.5`). |
-| Maksimal follow up | `FOLLOWUP_MAX` | `1` | Per lead (termasuk "Sudah saya hubungi"). |
-| Jam kirim | `FOLLOWUP_HOURS` | `9-19` | Zona `GENERIC_TIMEZONE`. |
+| Follow up setelah N hari | `FOLLOWUP_AFTER_DAYS` | `3` | Hari tanpa aktivitas, bilangan bulat 1-60. |
+| Maksimal follow up | `FOLLOWUP_MAX` | `1` | Per lead (termasuk "Sudah saya hubungi"), 0-10. |
+| Jam kirim | `FOLLOWUP_HOURS` | `9-19` | Jam bulat, zona `GENERIC_TIMEZONE`; mulai dan sampai tidak boleh sama (mis. `20-6` melewati tengah malam). |
 | Nama template WhatsApp | `WA_FOLLOWUP_TEMPLATE` | kosong | Template untuk follow up > 24 jam (lihat di bawah). |
 | Bahasa template | `WA_FOLLOWUP_TEMPLATE_LANG` | `id` | Kode bahasa template. |
 
@@ -106,7 +107,6 @@ Log scheduler: `docker compose --env-file .env logs -f wa-dashboard | grep follo
 ## Uji
 
 - Tanpa n8n: `node tests/follow-up-order.test.mjs` (backend dashboard + workflow kirim).
-- Coba cepat di server: isi "Follow up setelah" `0.01` hari di menu Pengaturan sementara, chat "mau order kaos" dari nomor
-  uji, tunggu ~15 menit lalu klik "Follow up sekarang (AI)" di dashboard (masih dalam 24 jam,
-  jadi terkirim sebagai teks biasa). Kembalikan ke 3 setelahnya.
+- Coba cepat di server: chat "mau order kaos" dari nomor uji, lalu klik "Follow up sekarang (AI)" di
+  tab Follow up (tombol ini tidak menunggu N hari; masih dalam 24 jam, jadi terkirim sebagai teks biasa).
 - SQL: `SELECT bot_api.dashboard_leads('all');` di database savior.

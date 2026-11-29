@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { resolveReplyImage, ReplyImageError, REPLY_DIR, REPLY_FILE } from './reply-image.mjs';
 import { KB_CATEGORIES, KB_CATEGORY_LABELS, buildEdit, applyEditToDataset, formatDataset } from './knowledge-edit.mjs';
-import { runFollowups } from './followup.mjs';
+import { runFollowups, envDefaults, effectiveSettings, validateSettings, SETTING_LIMITS } from './followup.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4000);
@@ -28,50 +28,14 @@ const FOLLOWUP_CHECK_MINUTES = Math.max(1, Number(process.env.FOLLOWUP_CHECK_MIN
 const FOLLOWUP_BATCH = Math.max(1, Number(process.env.FOLLOWUP_BATCH || 20));
 const LM_FALLBACK_MODELS = String(process.env.OPENROUTER_FALLBACK_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean);
 // Default pengaturan follow up dari .env; nilai dari menu Pengaturan (bot.settings 'followup') menang.
-const envHours = String(process.env.FOLLOWUP_HOURS || '9-19').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
-const FOLLOWUP_DEFAULTS = {
-  enabled: !/^(false|0|off|no|tidak)$/i.test(String(process.env.FOLLOWUP_ENABLED || 'true')),
-  after_days: Number(process.env.FOLLOWUP_AFTER_DAYS || 3),
-  max: Number(process.env.FOLLOWUP_MAX || 1),
-  hours_start: envHours ? Number(envHours[1]) : 9,
-  hours_end: envHours ? Number(envHours[2]) : 19,
-  template: String(process.env.WA_FOLLOWUP_TEMPLATE || '').trim(),
-  template_lang: String(process.env.WA_FOLLOWUP_TEMPLATE_LANG || 'id').trim(),
-};
-const FOLLOWUP_KEYS = Object.keys(FOLLOWUP_DEFAULTS);
+const FOLLOWUP_DEFAULTS = envDefaults(process.env);
 
 async function followupSettings() {
   const row = await callRpc('get_settings', { p_key: 'followup' });
   const saved = row?.value && typeof row.value === 'object' ? row.value : {};
-  const effective = { ...FOLLOWUP_DEFAULTS };
-  for (const k of FOLLOWUP_KEYS) {
-    if (saved[k] !== undefined && saved[k] !== null && String(saved[k]).trim() !== '') effective[k] = saved[k];
-  }
-  return { settings: effective, saved, defaults: FOLLOWUP_DEFAULTS, updated_at: row?.updated_at || null };
+  return { settings: effectiveSettings(FOLLOWUP_DEFAULTS, saved), saved, defaults: FOLLOWUP_DEFAULTS, limits: SETTING_LIMITS, updated_at: row?.updated_at || null };
 }
 
-// Validasi isian menu Pengaturan; mengembalikan { value } atau { error }
-function validateFollowupSettings(body) {
-  const v = {};
-  const num = (k, min, max, int) => {
-    if (body[k] === undefined || body[k] === null || String(body[k]).trim() === '') return null;
-    const n = Number(String(body[k]).replace(',', '.'));
-    if (!Number.isFinite(n) || n < min || n > max || (int && !Number.isInteger(n))) return `${k} harus angka ${min}-${max}`;
-    v[k] = n;
-    return null;
-  };
-  const errors = [
-    num('after_days', 0.01, 60, false), num('max', 0, 10, true), num('hours_start', 0, 23, true), num('hours_end', 1, 24, true),
-  ].filter(Boolean);
-  if (body.enabled !== undefined) v.enabled = body.enabled === true || body.enabled === 'true';
-  const template = String(body.template ?? '').trim();
-  if (template && !/^[a-z0-9_]{1,512}$/.test(template)) errors.push('Nama template hanya huruf kecil, angka, dan garis bawah (seperti di WhatsApp Manager)');
-  v.template = template;
-  const lang = String(body.template_lang ?? '').trim();
-  if (lang && !/^[a-z]{2,3}(_[A-Z]{2})?$/.test(lang)) errors.push('Kode bahasa template mis. id atau en_US');
-  v.template_lang = lang;
-  return errors.length ? { error: errors.join('. ') } : { value: v };
-}
 const LEAD_ACTIONS = new Set(['manual_followup', 'converted', 'closed', 'open']);
 // Impor knowledge: gambar disimpan ke storage n8n (bind mount), chat/dataset diproses webhook n8n.
 const N8N_IMPORT_WEBHOOK_URL = process.env.N8N_IMPORT_WEBHOOK_URL || '';
@@ -655,7 +619,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PUT' && path === '/api/settings/followup') {
-      const checked = validateFollowupSettings(await readBody(req));
+      const checked = validateSettings(await readBody(req));
       if (checked.error) return json(res, 400, { error: 'invalid_settings', message: checked.error });
       await callRpc('dashboard_save_settings', { p_key: 'followup', p_value: checked.value });
       return json(res, 200, await followupSettings());
