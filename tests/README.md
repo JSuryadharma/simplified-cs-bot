@@ -57,12 +57,12 @@ Eskalasi hanya membuka tiket di dashboard, tanpa pesan WhatsApp ke owner:
 node tests/escalation.test.mjs
 ```
 
-## Tes follow up order
+## Tes follow up
 
-Deteksi niat order di workflow utama (node **Siapkan Catat Lead**, kode
-`workflows/snippets/catat-lead-order.js`), scheduler follow up di backend dashboard
-(`dashboard/followup.mjs`: jadwal, prompt AI, perapian pesan, payload WhatsApp text/template, aturan
-24 jam, satu putaran dengan AI/n8n palsu) dan workflow n8n kirim follow up
+Deteksi percakapan menggantung di workflow utama (node **Siapkan Catat Lead**, kode
+`workflows/snippets/catat-lead-order.js`: niat order dan pertanyaan bot), follow up di backend dashboard
+(`dashboard/followup.mjs`: pengaturan, prompt AI, perapian pesan, payload WhatsApp text/template, aturan
+24 jam, draf lalu kirim dengan AI/n8n palsu) dan workflow n8n kirim follow up
 (`workflows/snippets/validasi-kirim-follow-up.js`). Tanpa n8n:
 
 ```bash

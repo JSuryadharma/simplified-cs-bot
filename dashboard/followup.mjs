@@ -1,46 +1,26 @@
-// Follow up order yang terhenti, dijalankan oleh backend dashboard (bukan cron n8n).
+// Follow up percakapan yang menggantung (order yang belum lanjut, pertanyaan admin yang belum
+// dijawab pelanggan). Tidak ada kiriman otomatis: dashboard hanya menampilkan percakapan yang
+// sudah diam >= N hari, dan pesan baru dikirim setelah owner menekan tombol.
 //
-// Alur satu putaran (runFollowups):
-//   1. baca pengaturan (menu Pengaturan / bot.settings, default .env),
-//   2. ambil lead jatuh tempo dari rpc followup_due (lead diam >= N hari, belum order,
-//      tidak ada tiket menunggu owner, follow up < maks),
-//   3. minta OpenRouter menulis pesan follow up (bahasa natural, bukan template tetap),
-//   4. kirim lewat endpoint n8n "followup/send" (hanya pengiriman WhatsApp; token WhatsApp
-//      tetap di credential n8n "WhatsApp account"),
-//   5. catat hasil di rpc mark_followup (gagal pun dicatat, beserta draf pesannya).
+// Alur tombol di tab "Follow up":
+//   1. "Follow up"  -> draftFollowup: AI (OpenRouter) menulis draf, owner bisa mengubahnya,
+//   2. "Kirim"      -> sendFollowup: kirim lewat endpoint n8n "followup/send" (token WhatsApp tetap di
+//                      credential n8n "WhatsApp account"), hasil dicatat di rpc mark_followup.
 //
 // Aturan 24 jam WhatsApp: pesan biasa hanya boleh dalam 24 jam sejak chat terakhir pelanggan.
-// Lewat itu wajib template yang disetujui Meta (nama template di menu Pengaturan); tanpa
-// template pesan tidak dikirim dan drafnya tampil di dashboard.
+// Lewat itu wajib template yang disetujui Meta (nama template di menu Pengaturan).
 //
-// Fungsi murni (shouldRunNow, buildPrompt, cleanMessage, buildPayload, readSendResult) diuji di
-// tests/follow-up-order.test.mjs.
-
-const OFF = /^(false|0|off|no|tidak)$/i;
+// Diuji di tests/follow-up-order.test.mjs.
 
 export function hourIn(tz, date = new Date()) {
   return Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: tz }).format(date)) % 24;
 }
 
-// Jadwal otomatis boleh jalan? (tombol manual tidak memakai cek ini)
-export function shouldRunNow(settings, tz, date = new Date()) {
-  if (!settings.enabled || OFF.test(String(settings.enabled))) return { run: false, reason: 'follow up otomatis dimatikan' };
-  const jam = hourIn(tz, date);
-  const mulai = Number(settings.hours_start);
-  const selesai = Number(settings.hours_end);
-  const dalam = mulai <= selesai ? jam >= mulai && jam < selesai : jam >= mulai || jam < selesai;
-  return dalam ? { run: true, reason: '' } : { run: false, reason: `di luar jam kirim ${mulai}-${selesai} (sekarang jam ${jam})` };
-}
-
 // ---------- Pengaturan follow up (menu Pengaturan) ----------
-// Semua angka bilangan bulat. Batas yang sama dipakai form dashboard (min/max input).
 export const SETTING_LIMITS = {
-  after_days: { min: 1, max: 60, label: 'Follow up setelah (hari)' },
-  max: { min: 0, max: 10, label: 'Maksimal follow up' },
-  hours_start: { min: 0, max: 23, label: 'Jam kirim mulai' },
-  hours_end: { min: 1, max: 24, label: 'Jam kirim sampai' },
+  after_days: { min: 1, max: 60, label: 'Tampilkan setelah (hari)' },
 };
-const FALLBACK = { enabled: true, after_days: 3, max: 1, hours_start: 9, hours_end: 19, template: '', template_lang: 'id' };
+const FALLBACK = { after_days: 3, template: '', template_lang: 'id' };
 export const SETTING_KEYS = Object.keys(FALLBACK);
 
 // Bilangan bulat dari angka atau teks angka ("3"); selain itu (2.01, "2,5", "", "3e1") -> NaN
@@ -56,12 +36,8 @@ const validLang = (l) => /^[a-z]{2,3}(_[A-Z]{2})?$/.test(l);
 // Default dari .env; nilai .env yang tidak valid (mis. desimal) diganti nilai bawaan.
 export function envDefaults(env = {}) {
   const d = { ...FALLBACK };
-  if (env.FOLLOWUP_ENABLED !== undefined && String(env.FOLLOWUP_ENABLED).trim() !== '') d.enabled = !OFF.test(String(env.FOLLOWUP_ENABLED).trim());
-  const pick = (k, raw) => { const n = toInt(raw); if (inRange(k, n)) d[k] = n; };
-  pick('after_days', env.FOLLOWUP_AFTER_DAYS);
-  pick('max', env.FOLLOWUP_MAX);
-  const hours = String(env.FOLLOWUP_HOURS || '').match(/^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$/);
-  if (hours && Number(hours[1]) !== Number(hours[2])) { pick('hours_start', hours[1]); pick('hours_end', hours[2]); }
+  const days = toInt(env.FOLLOWUP_AFTER_DAYS);
+  if (inRange('after_days', days)) d.after_days = days;
   const template = String(env.WA_FOLLOWUP_TEMPLATE || '').trim();
   if (validTemplate(template)) d.template = template;
   const lang = String(env.WA_FOLLOWUP_TEMPLATE_LANG || '').trim();
@@ -69,23 +45,19 @@ export function envDefaults(env = {}) {
   return d;
 }
 
-// Nilai yang berlaku = default .env ditimpa nilai tersimpan yang valid. Nilai tersimpan lama yang
-// tidak valid (mis. 2.01 dari versi sebelumnya) diabaikan sehingga memakai default.
+// Nilai yang berlaku = default .env ditimpa nilai tersimpan yang valid (nilai lama yang tidak
+// valid, mis. 2.01, diabaikan). Kunci lama (enabled, max, jam kirim) tidak dipakai lagi.
 export function effectiveSettings(defaults, saved = {}) {
   const e = { ...defaults };
   const s = saved && typeof saved === 'object' ? saved : {};
-  if (typeof s.enabled === 'boolean') e.enabled = s.enabled;
-  for (const k of Object.keys(SETTING_LIMITS)) {
-    const n = toInt(s[k]);
-    if (inRange(k, n)) e[k] = n;
-  }
+  const days = toInt(s.after_days);
+  if (inRange('after_days', days)) e.after_days = days;
   if (typeof s.template === 'string' && (s.template.trim() === '' || validTemplate(s.template.trim()))) e.template = s.template.trim() || defaults.template;
   if (typeof s.template_lang === 'string' && validLang(s.template_lang.trim())) e.template_lang = s.template_lang.trim();
-  if (e.hours_start === e.hours_end) { e.hours_start = defaults.hours_start; e.hours_end = defaults.hours_end; }
   return e;
 }
 
-// Validasi isian menu Pengaturan -> { value } atau { error }. Semua angka wajib bilangan bulat.
+// Validasi isian menu Pengaturan -> { value } atau { error }
 export function validateSettings(body = {}) {
   const v = {};
   const errors = [];
@@ -96,8 +68,6 @@ export function validateSettings(body = {}) {
     if (!inRange(k, n)) errors.push(`${lim.label} harus bilangan bulat ${lim.min}-${lim.max}`);
     else v[k] = n;
   }
-  if (v.hours_start !== undefined && v.hours_start === v.hours_end) errors.push('Jam kirim mulai dan sampai tidak boleh sama');
-  v.enabled = body.enabled === true || body.enabled === 'true';
   const template = String(body.template ?? '').trim();
   if (template && !validTemplate(template)) errors.push('Nama template hanya huruf kecil, angka, dan garis bawah (seperti di WhatsApp Manager)');
   v.template = template;
@@ -112,12 +82,12 @@ export function sendMode(lead, settings) {
   return String(settings.template || '').trim() ? 'template' : 'none';
 }
 
-const SYSTEM = (waktu) => `Anda admin WhatsApp SaViOr (konveksi: kaos, jaket, hoodie, polo, kemeja, seragam, dll). Tugas: menulis SATU pesan follow up untuk pelanggan yang beberapa hari lalu bilang mau order tetapi percakapannya terhenti, untuk mengonfirmasi lagi apakah masih jadi.
+const SYSTEM = (waktu) => `Anda admin WhatsApp SaViOr (konveksi: kaos, jaket, hoodie, polo, kemeja, seragam, dll). Tugas: menulis SATU pesan follow up untuk pelanggan yang percakapannya menggantung beberapa hari, misalnya order yang belum dilanjutkan atau pertanyaan admin yang belum dijawab pelanggan.
 
 ATURAN:
 1. Bahasa Indonesia santai dan hangat seperti admin manusia, singkat (1-3 kalimat, maks 300 karakter). Panggil pelanggan "kak". Jangan menebak jenis kelamin atau usia dari nama.
-2. Sebut hal spesifik yang pelanggan inginkan (dari niat_order, konteks_order, chat_terakhir) supaya tidak terasa template. Jangan mengarang detail yang tidak ada di data.
-3. Akhiri dengan SATU pertanyaan ringan yang memudahkan pelanggan melanjutkan (mis. apakah masih jadi, sudah ada desain, butuh dibantu hitungkan, kapan dibutuhkan).
+2. Lihat balasan_terakhir_admin dan chat_terakhir_pelanggan: sebut hal yang masih menggantung secara spesifik (mis. pertanyaan yang belum dijawab, atau produk yang mau diorder) supaya tidak terasa template. Jangan mengarang detail yang tidak ada di data.
+3. Akhiri dengan SATU pertanyaan ringan yang memudahkan pelanggan melanjutkan (mis. mengulang pertanyaan admin dengan lebih singkat, atau menanyakan apakah masih jadi).
 4. Jangan menyebut harga, diskon, promo, stok, atau tenggat yang tidak ada di data. Jangan menekan atau terkesan memaksa. Jangan menyebut AI, sistem, atau otomatis.
 5. Tanpa emoji. Paling banyak satu 🙏🏻 di akhir, dan hanya kadang-kadang. Jangan pernah memakai 🤗.
 6. Satu paragraf tanpa baris baru, tanpa tanda kutip pembuka/penutup, tanpa placeholder seperti [nama].
@@ -125,7 +95,7 @@ ATURAN:
 8. Bila tanpa_sapaan = true, pesan akan ditempel setelah "Halo kak," di template WhatsApp: JANGAN membuka dengan sapaan (halo/hai/pagi/siang kak), langsung ke isi. Bila tanpa_sapaan = false, buka dengan sapaan sesuai waktu (mis. "${waktu} kak").
 9. Output wajib JSON sesuai schema: {"pesan": "..."}.`;
 
-// Request OpenRouter untuk satu lead (tanpa model; ditambahkan pemanggil)
+// Request OpenRouter untuk satu percakapan (tanpa model; ditambahkan pemanggil)
 export function buildPrompt(lead, mode, { tz = 'Asia/Jakarta', now = new Date() } = {}) {
   const jam = hourIn(tz, now);
   const waktu = jam < 11 ? 'pagi' : jam < 15 ? 'siang' : jam < 18 ? 'sore' : 'malam';
@@ -134,6 +104,7 @@ export function buildPrompt(lead, mode, { tz = 'Asia/Jakarta', now = new Date() 
     waktu,
     tanpa_sapaan: mode === 'template',
     nama_pelanggan: /^(pelanggan|customer)?\s*\d*$/i.test(nama) ? '' : nama,
+    yang_menggantung: lead.reason === 'pertanyaan' ? 'pertanyaan admin belum dijawab pelanggan' : 'order belum dilanjutkan',
     niat_order: lead.intent_text || '',
     konteks_order: lead.konteks_order || '',
     chat_terakhir_pelanggan: lead.last_customer_text || '',
@@ -161,15 +132,9 @@ export function buildPrompt(lead, mode, { tz = 'Asia/Jakarta', now = new Date() 
   };
 }
 
-// Ambil + rapikan pesan dari jawaban OpenRouter. Mengembalikan '' bila tidak bisa dipakai.
-export function cleanMessage(response, mode) {
-  const choice = response?.choices?.[0];
-  if (!choice || choice.finish_reason === 'length') return '';
-  let content = choice.message?.content || '';
-  if (typeof content !== 'string') content = JSON.stringify(content);
-  content = content.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-  let pesan = '';
-  try { pesan = String(JSON.parse(content).pesan || ''); } catch { pesan = /^\s*[{[]/.test(content) ? '' : content; }
+// Rapikan teks follow up (dari AI atau hasil edit owner). Mengembalikan '' bila kosong.
+export function tidyMessage(text, mode) {
+  let pesan = String(text || '');
   const adaDoa = /🙏/u.test(pesan);
   pesan = pesan
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu, '')
@@ -187,6 +152,18 @@ export function cleanMessage(response, mode) {
   if (pesan && adaDoa) pesan = pesan.replace(/[.!]?$/, '') + ' 🙏🏻';
   if (pesan) pesan = pesan.charAt(0).toUpperCase() + pesan.slice(1);
   return pesan;
+}
+
+// Ambil + rapikan pesan dari jawaban OpenRouter. Mengembalikan '' bila tidak bisa dipakai.
+export function cleanMessage(response, mode) {
+  const choice = response?.choices?.[0];
+  if (!choice || choice.finish_reason === 'length') return '';
+  let content = choice.message?.content || '';
+  if (typeof content !== 'string') content = JSON.stringify(content);
+  content = content.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  let pesan = '';
+  try { pesan = String(JSON.parse(content).pesan || ''); } catch { pesan = /^\s*[{[]/.test(content) ? '' : content; }
+  return tidyMessage(pesan, mode);
 }
 
 // Payload Graph API WhatsApp (dikirim apa adanya oleh n8n followup/send)
@@ -217,52 +194,57 @@ export function readSendResult(res) {
   return { sent: false, error, messageId: '' };
 }
 
-export const NO_TEMPLATE_ERROR = 'Sudah lewat 24 jam sejak chat terakhir pelanggan, jadi WhatsApp hanya mengizinkan pesan template. Isi nama template di menu Pengaturan (lihat docs/FOLLOW-UP.md) atau kirim draf ini manual.';
+export const NO_TEMPLATE_ERROR = 'Sudah lewat 24 jam sejak chat terakhir pelanggan, jadi WhatsApp hanya mengizinkan pesan template. Isi nama template di menu Pengaturan, atau salin pesan ini dan kirim manual.';
 
-// Satu putaran follow up. deps: { callRpc, getSettings, llm(requestBody) -> json, sendWa(payload) -> json, tz, batch, log }
-export async function runFollowups(deps, { leadId = null } = {}) {
-  const { callRpc, getSettings, llm, sendWa, tz = 'Asia/Jakarta', batch = 20, log = () => {} } = deps;
-  const settings = await getSettings();
-  if (!leadId) {
-    const gate = shouldRunNow(settings, tz);
-    if (!gate.run) return { ran: false, reason: gate.reason, results: [] };
+async function activeLead(callRpc, leadId) {
+  const leads = await callRpc('followup_due', { p_days: 0, p_max: 0, p_lead_id: leadId, p_limit: 1 });
+  return Array.isArray(leads) && leads[0] ? leads[0] : null;
+}
+
+// Tombol "Follow up": AI menulis draf, belum dikirim. deps: { callRpc, getSettings, llm, tz }
+export async function draftFollowup(deps, leadId) {
+  const { callRpc, getSettings, llm, tz = 'Asia/Jakarta' } = deps;
+  const [settings, lead] = await Promise.all([getSettings(), activeLead(callRpc, leadId)]);
+  if (!lead) return { ok: false, status: 409, error: 'Percakapan ini sudah tidak aktif.' };
+  const mode = sendMode(lead, settings);
+  let text = '';
+  let error = '';
+  try {
+    const response = await llm(buildPrompt(lead, mode, { tz }));
+    text = cleanMessage(response, mode);
+    if (!text) {
+      const llmError = response?.error ? String(response.error.message || response.error.code || '').slice(0, 200) : '';
+      error = 'AI gagal menulis pesan' + (llmError ? ': ' + llmError : '') + '. Coba lagi atau tulis sendiri.';
+    }
+  } catch (err) {
+    error = 'AI tidak dapat dihubungi: ' + err.message;
   }
-  const leads = await callRpc('followup_due', {
-    p_days: Number(settings.after_days), p_max: Number(settings.max), p_lead_id: leadId, p_limit: batch,
-  });
-  const results = [];
-  for (const lead of Array.isArray(leads) ? leads : []) {
-    const mode = sendMode(lead, settings);
-    let pesan = '';
-    let error = '';
-    let sent = false;
-    try {
-      const response = await llm(buildPrompt(lead, mode, { tz }));
-      pesan = cleanMessage(response, mode);
-      if (!pesan) {
-        const llmError = response?.error ? String(response.error.message || response.error.code || '').slice(0, 200) : '';
-        error = 'AI gagal menulis pesan follow up' + (llmError ? ': ' + llmError : '') + '. Akan dicoba lagi setelah jeda follow up.';
-      }
-    } catch (err) {
-      error = 'AI tidak dapat dihubungi: ' + err.message;
-    }
-    if (!error && mode === 'none') error = NO_TEMPLATE_ERROR;
-    if (!error) {
-      try {
-        const result = readSendResult(await sendWa(buildPayload(lead.customer_phone, pesan, mode, settings)));
-        sent = result.sent;
-        error = result.error;
-      } catch (err) {
-        error = 'Gagal menghubungi n8n untuk kirim WhatsApp: ' + err.message;
-      }
-    }
-    try {
-      await callRpc('mark_followup', { p_lead_id: lead.lead_id, p_text: pesan, p_sent: sent, p_error: error || null });
-    } catch (err) {
-      log(`mark_followup ${lead.lead_id}: ${err.message}`);
-    }
-    log(`lead ${lead.lead_id} (${mode}): ${sent ? 'terkirim' : 'tidak terkirim - ' + error}`);
-    results.push({ lead_id: lead.lead_id, customer_name: lead.customer_name, mode, sent, error, text: pesan });
+  return { ok: true, lead_id: lead.lead_id, customer_name: lead.customer_name, mode, text, error, warning: mode === 'none' ? NO_TEMPLATE_ERROR : '' };
+}
+
+// Tombol "Kirim": kirim teks (draf AI yang mungkin sudah diedit owner). deps: { callRpc, getSettings, sendWa, log }
+export async function sendFollowup(deps, leadId, rawText) {
+  const { callRpc, getSettings, sendWa, log = () => {} } = deps;
+  const [settings, lead] = await Promise.all([getSettings(), activeLead(callRpc, leadId)]);
+  if (!lead) return { ok: false, status: 409, error: 'Percakapan ini sudah tidak aktif.' };
+  const mode = sendMode(lead, settings);
+  const text = tidyMessage(rawText, mode);
+  if (!text) return { ok: false, status: 400, error: 'Pesan kosong.' };
+  if (mode === 'none') return { ok: false, status: 400, error: NO_TEMPLATE_ERROR };
+  let sent = false;
+  let error = '';
+  try {
+    const result = readSendResult(await sendWa(buildPayload(lead.customer_phone, text, mode, settings)));
+    sent = result.sent;
+    error = result.error;
+  } catch (err) {
+    error = 'Gagal menghubungi n8n untuk kirim WhatsApp: ' + err.message;
   }
-  return { ran: true, reason: '', results };
+  try {
+    await callRpc('mark_followup', { p_lead_id: lead.lead_id, p_text: text, p_sent: sent, p_error: error || null });
+  } catch (err) {
+    log(`mark_followup ${lead.lead_id}: ${err.message}`);
+  }
+  log(`lead ${lead.lead_id} (${mode}): ${sent ? 'terkirim' : 'tidak terkirim - ' + error}`);
+  return { ok: true, lead_id: lead.lead_id, customer_name: lead.customer_name, mode, sent, error, text };
 }

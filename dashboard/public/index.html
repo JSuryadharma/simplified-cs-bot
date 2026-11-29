@@ -367,16 +367,15 @@
   .lead-head .name { font-weight: 700; }
   .lead-head a { color: var(--muted); font-size: 12.5px; text-decoration: none; }
   .lead-head .idle { margin-left: auto; color: var(--muted); font-size: 12.5px; }
-  .lead dl { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
-  .lead dt { color: var(--muted); }
-  .lead dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .lead .draft { background: var(--panel-2); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
+  .lead .last { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lead textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-sizing: border-box; }
+  .lead .warn { color: var(--amber); background: var(--amber-soft); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; }
   .lead .err { color: var(--red); background: var(--red-soft); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; }
   .badge.open { background: var(--amber-soft); color: var(--amber); }
   .badge.followed_up { background: var(--blue-soft); color: var(--blue); }
   .badge.converted { background: var(--green-soft); color: var(--green); }
   .badge.closed { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
-  @media (max-width: 640px) { .lead dl { grid-template-columns: 1fr; } .lead dt { margin-top: 4px; } }
+  .badge.reason { background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); }
 
   /* Pengaturan */
   .settings { width: 100%; overflow-y: auto; }
@@ -432,36 +431,28 @@
     <div class="leads-wrap">
       <div class="toolbar">
         <div class="filters" id="leadFilters">
-          <button class="filter active" data-filter="open">Belum di-follow up</button>
-          <button class="filter" data-filter="followed_up">Menunggu balasan</button>
+          <button class="filter active" data-filter="due">Perlu follow up</button>
+          <button class="filter" data-filter="followed_up">Sudah di-follow up</button>
           <button class="filter" data-filter="all">Riwayat</button>
         </div>
         <input class="search" id="leadSearch" type="search" placeholder="Cari nama, nomor, atau isi…" style="max-width:260px">
       </div>
-      <div class="hint" id="leadHint"></div>
       <div id="leadList"><div class="empty">Memuat…</div></div>
     </div>
   </section>
   <section class="view settings" id="view-settings">
     <div class="settings-wrap">
       <form class="card" id="followupForm">
-        <h2>Follow up order</h2>
-        <div class="hint">Pelanggan yang bilang mau order lalu chatnya terhenti dikirimi follow up yang ditulis AI. Kolom berisi nilai yang sedang berlaku; semua angka bilangan bulat.</div>
+        <h2>Follow up</h2>
         <div class="form-grid">
-          <label for="fuEnabled">Follow up otomatis</label>
-          <div class="field"><input type="checkbox" id="fuEnabled"> <span class="muted">Aktif (tombol "Follow up sekarang" tetap bisa dipakai walau mati)</span></div>
-          <label for="fuDays">Follow up setelah</label>
-          <div class="field"><input type="number" id="fuDays" min="1" max="60" step="1" inputmode="numeric" required data-int> <span>hari tanpa aktivitas</span> <span class="muted" data-default="after_days"></span></div>
-          <label for="fuMax">Maksimal follow up</label>
-          <div class="field"><input type="number" id="fuMax" min="0" max="10" step="1" inputmode="numeric" required data-int> <span>kali per pelanggan</span> <span class="muted" data-default="max"></span></div>
-          <label for="fuStart">Jam kirim</label>
-          <div class="field"><input type="number" id="fuStart" min="0" max="23" step="1" inputmode="numeric" required data-int> <span>sampai</span> <input type="number" id="fuEnd" min="1" max="24" step="1" inputmode="numeric" required data-int> <span class="muted" data-default="hours"></span></div>
+          <label for="fuDays">Tampilkan setelah</label>
+          <div class="field"><input type="number" id="fuDays" min="1" max="60" step="1" inputmode="numeric" required data-int> <span>hari tanpa balasan</span></div>
           <label for="fuTemplate">Nama template WhatsApp</label>
-          <div class="field"><input type="text" id="fuTemplate" placeholder="mis. follow_up_order" autocomplete="off"> <span class="muted" data-default="template"></span></div>
+          <div class="field"><input type="text" id="fuTemplate" placeholder="mis. follow_up_order" autocomplete="off"></div>
           <label for="fuLang">Bahasa template</label>
-          <div class="field"><input type="text" id="fuLang" placeholder="id" style="width:90px" autocomplete="off"> <span class="muted" data-default="template_lang"></span></div>
+          <div class="field"><input type="text" id="fuLang" placeholder="id" style="width:90px" autocomplete="off"></div>
         </div>
-        <div class="note-box" style="margin-top:14px">WhatsApp hanya mengizinkan pesan biasa dalam 24 jam sejak chat terakhir pelanggan. Follow up setelah itu harus memakai template yang sudah disetujui Meta, dengan body yang berisi satu variabel, mis. <b>Halo kak, {{1}}</b>. Pesan dari AI masuk ke {{1}}. Tanpa template, pesan tidak dikirim dan drafnya muncul di tab Follow up.</div>
+        <div class="note-box" style="margin-top:14px">Lewat 24 jam sejak chat terakhir pelanggan, WhatsApp hanya menerima template yang disetujui Meta, mis. <b>Halo kak, {{1}}</b>.</div>
         <div class="btn-row" style="margin-top:14px"><button class="btn" type="submit" id="fuSave">Simpan</button><button class="btn ghost" type="button" id="fuReset">Kembalikan ke default</button><span class="muted" id="fuSaved" style="font-size:12px;align-self:center"></span></div>
       </form>
     </div>
@@ -1494,62 +1485,55 @@ function initKnowledge() {
   });
 }
 
-/* ---------- Follow up (lead order) ---------- */
-const LEAD_STATUS = { open: 'Belum di-follow up', followed_up: 'Menunggu balasan', converted: 'Sudah order', closed: 'Tidak jadi' };
-const leads = { items: [], config: null, filter: 'open', query: '', scope: 'active' };
+/* ---------- Follow up (percakapan menggantung; kirim hanya lewat tombol) ---------- */
+const LEAD_STATUS = { open: 'Belum di-follow up', followed_up: 'Sudah di-follow up', converted: 'Sudah order', closed: 'Selesai' };
+const LEAD_REASON = { order: 'Order', pertanyaan: 'Pertanyaan' };
+const leads = { items: [], config: null, filter: 'due', query: '', drafts: {} };
 const isActiveLead = (l) => l.status === 'open' || l.status === 'followed_up';
 // Waktu chat terakhir (pelanggan atau balasan), tanpa percobaan follow up yang gagal
 const leadChatAt = (l) => Math.max(...[l.last_customer_at, l.last_bot_at, l.first_intent_at].filter(Boolean).map((t) => new Date(t).getTime()));
+const isDue = (l) => l.status === 'open' && !l.open_ticket_code &&
+  Date.now() - new Date(l.last_activity_at || leadChatAt(l)).getTime() >= (leads.config?.after_days ?? 3) * 86400000;
 function leadIdle(l) {
   const days = (Date.now() - leadChatAt(l)) / 86400000;
-  return days < 1 ? 'diam ' + Math.max(1, Math.round(days * 24)) + ' jam' : 'diam ' + Math.floor(days) + ' hari';
+  return days < 1 ? Math.max(1, Math.round(days * 24)) + ' jam lalu' : Math.floor(days) + ' hari lalu';
 }
-function leadSchedule(l) {
-  const c = leads.config || {};
-  if (!isActiveLead(l)) return '';
-  if (l.open_ticket_code) return 'Tidak di-follow up otomatis: tiket #' + l.open_ticket_code + ' masih menunggu owner.';
-  if (!c.enabled) return 'Follow up otomatis dimatikan di menu Pengaturan.';
-  if (l.followup_count >= c.max) return 'Sudah ' + l.followup_count + 'x follow up (maks ' + c.max + '). Lanjutkan manual bila perlu.';
-  const due = new Date(new Date(l.last_activity_at).getTime() + c.after_days * 86400000);
-  const note = c.template_configured ? '' : ' Template WhatsApp belum diisi di Pengaturan, jadi hanya draf yang dibuat.';
-  return (due <= new Date() ? 'Follow up otomatis: di jadwal berikutnya (jam kirim).' : 'Follow up otomatis: ' + fmtDate(due.toISOString()) + '.') + note;
+function leadEditor(l) {
+  const d = leads.drafts[l.lead_id];
+  if (!d) return '';
+  if (d.loading) return '<div class="muted" style="font-size:13px">AI sedang menulis pesan…</div>';
+  return '<textarea data-draft>' + esc(d.text || '') + '</textarea>' +
+    (d.error ? '<div class="err">' + esc(d.error) + '</div>' : '') +
+    (d.warning ? '<div class="warn">' + esc(d.warning) + '</div>' : '') +
+    '<div class="btn-row">' +
+    (d.mode === 'none' ? '<button class="btn sm" data-act="copy">Salin</button>' : '<button class="btn sm" data-act="send">Kirim</button>') +
+    '<button class="btn ghost sm" data-act="redraft">Tulis ulang</button>' +
+    '<button class="btn ghost sm" data-act="cancel">Batal</button></div>';
 }
 function renderLeads() {
   const q = leads.query.trim().toLowerCase();
-  const list = leads.items.filter((l) => leads.filter === 'all' || l.status === leads.filter)
-    .filter((l) => !q || [l.customer_name, l.customer_phone, l.intent_text, l.konteks_order, l.last_customer_text].join(' ').toLowerCase().includes(q));
-  // Yang paling lama diam di atas; riwayat urut terbaru
+  const list = leads.items.filter((l) => leads.filter === 'all' || (leads.filter === 'due' ? isDue(l) : l.status === leads.filter))
+    .filter((l) => !q || [l.customer_name, l.customer_phone, l.last_customer_text, l.last_bot_text].join(' ').toLowerCase().includes(q));
   if (leads.filter !== 'all') list.sort((a, b) => leadChatAt(a) - leadChatAt(b));
-  const c = leads.config;
-  $('#leadHint').textContent = c ? 'Pelanggan yang bilang mau order. Follow up otomatis ' + (c.enabled ? 'setelah ' + c.after_days + ' hari tanpa aktivitas, maks ' + c.max + 'x per pelanggan, jam ' + c.hours_start + '-' + c.hours_end + ', pesan ditulis AI.' : 'sedang dimatikan.') + ' Ubah di menu Pengaturan.' : '';
-  if (!list.length) { $('#leadList').innerHTML = '<div class="empty">Tidak ada pelanggan di daftar ini.</div>'; return; }
-  const row = (k, v) => v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : '';
+  if (!list.length) { $('#leadList').innerHTML = '<div class="empty">Tidak ada percakapan di daftar ini.</div>'; return; }
   $('#leadList').innerHTML = list.map((l) => {
     const active = isActiveLead(l);
     const phone = String(l.customer_phone || '');
+    const editing = Boolean(leads.drafts[l.lead_id]);
     return '<article class="lead" data-id="' + esc(l.lead_id) + '">' +
       '<div class="lead-head"><span class="name">' + esc(l.customer_name) + '</span>' +
       '<a href="https://wa.me/' + esc(phone) + '" target="_blank" rel="noopener">+' + esc(phone) + '</a>' +
-      '<span class="badge ' + esc(l.status) + '">' + esc(LEAD_STATUS[l.status] || l.status) + '</span>' +
+      '<span class="badge reason">' + esc(LEAD_REASON[l.reason] || 'Order') + '</span>' +
+      (leads.filter === 'all' ? '<span class="badge ' + esc(l.status) + '">' + esc(LEAD_STATUS[l.status] || l.status) + '</span>' : '') +
       (l.open_ticket_code ? '<span class="badge waiting_owner">Tiket #' + esc(l.open_ticket_code) + '</span>' : '') +
-      (l.order_number ? '<span class="badge resolved">Order ' + esc(l.order_number) + '</span>' : '') +
-      '<span class="idle" title="Chat terakhir ' + esc(fmtDate(new Date(leadChatAt(l)).toISOString())) + '">' + (active ? leadIdle(l) : fmtDate(l.updated_at)) + '</span></div>' +
-      '<dl>' + row('Niat order', l.intent_text) + row('Detail diketahui', l.konteks_order) +
-      row('Chat terakhir pelanggan', l.last_customer_text ? l.last_customer_text + (l.last_customer_at ? '  (' + fmtDate(l.last_customer_at) + ')' : '') : '') +
-      row('Balasan terakhir', l.last_bot_text) +
-      (l.followup_count ? row('Follow up', l.followup_count + 'x, terakhir ' + fmtDate(l.followed_up_at)) : '') +
-      row('Catatan owner', l.owner_note) + '</dl>' +
-      (l.last_followup_text ? '<div class="draft"><div class="muted" style="font-size:12px;margin-bottom:4px">' + (l.last_error ? 'Draf follow up (belum terkirim)' : 'Pesan follow up terakhir') + '</div>' + esc(l.last_followup_text) + '</div>' : '') +
-      (l.last_error ? '<div class="err">' + esc(l.last_error) + '</div>' : '') +
-      (active ? '<div class="muted" style="font-size:12.5px">' + esc(leadSchedule(l)) + '</div>' : '') +
-      '<div class="btn-row">' +
-      (active ? '<button class="btn sm" data-act="followup">Follow up sekarang (AI)</button>' +
-        '<button class="btn ghost sm" data-act="manual_followup">Sudah saya hubungi</button>' +
-        '<button class="btn ghost sm" data-act="converted">Sudah order</button>' +
-        '<button class="btn ghost sm" data-act="closed">Tidak jadi</button>'
-        : '<button class="btn ghost sm" data-act="open">Buka lagi</button>') +
-      (l.last_followup_text && l.last_error ? '<button class="btn ghost sm" data-act="copy">Salin draf</button>' : '') +
-      '</div></article>';
+      '<span class="idle">' + leadIdle(l) + '</span></div>' +
+      (l.last_bot_text ? '<div class="last" title="' + esc(l.last_bot_text) + '">' + esc(l.last_bot_text) + '</div>' : '') +
+      (l.last_error && !editing ? '<div class="err">' + esc(l.last_error) + '</div>' : '') +
+      leadEditor(l) +
+      (editing ? '' : '<div class="btn-row">' +
+        (active ? '<button class="btn sm" data-act="draft">Follow up</button><button class="btn ghost sm" data-act="closed">Selesai</button>'
+          : '<button class="btn ghost sm" data-act="open">Buka lagi</button>') + '</div>') +
+      '</article>';
   }).join('');
 }
 async function loadLeads() {
@@ -1557,38 +1541,48 @@ async function loadLeads() {
     const data = await api('api/leads?scope=' + (leads.filter === 'all' ? 'all' : 'active'));
     leads.items = data.leads || [];
     leads.config = data.config || null;
-    if (leads.filter !== 'all') {
-      const n = leads.items.filter((l) => l.status === 'open').length;
-      $('#leadCount').textContent = n ? String(n) : '';
-    }
+    const n = leads.items.filter(isDue).length;
+    $('#leadCount').textContent = n ? String(n) : '';
     renderLeads();
   } catch (err) {
     $('#leadList').innerHTML = '<div class="empty">Gagal memuat: ' + esc(err.message) + '</div>';
   }
 }
+async function makeDraft(id) {
+  leads.drafts[id] = { loading: true };
+  renderLeads();
+  try {
+    const r = await post('api/leads/' + id + '/draft', {});
+    leads.drafts[id] = { text: r.text, mode: r.mode, error: r.error, warning: r.warning };
+  } catch (err) {
+    leads.drafts[id] = { text: '', mode: 'text', error: err.message };
+  }
+  renderLeads();
+}
 async function leadAction(id, act, btn) {
   const lead = leads.items.find((l) => l.lead_id === id);
   if (!lead) return;
+  const box = btn.closest('.lead').querySelector('[data-draft]');
+  if (box && leads.drafts[id]) leads.drafts[id].text = box.value;
+  if (act === 'draft' || act === 'redraft') return makeDraft(id);
+  if (act === 'cancel') { delete leads.drafts[id]; return renderLeads(); }
   if (act === 'copy') {
-    try { await navigator.clipboard.writeText(lead.last_followup_text); toast('Draf disalin', 'ok'); } catch { toast('Tidak bisa menyalin', 'err'); }
+    try { await navigator.clipboard.writeText(leads.drafts[id]?.text || ''); toast('Pesan disalin', 'ok'); } catch { toast('Tidak bisa menyalin', 'err'); }
     return;
-  }
-  if (act === 'followup' && !confirm('Kirim follow up yang ditulis AI ke ' + lead.customer_name + ' sekarang?')) return;
-  let note = null;
-  if (act === 'manual_followup' || act === 'closed') {
-    note = prompt(act === 'closed' ? 'Alasan tidak jadi (opsional):' : 'Catatan (opsional), mis. sudah ditelepon:', '');
-    if (note === null) return;
   }
   btn.disabled = true;
   const label = btn.textContent;
   try {
-    if (act === 'followup') {
-      btn.textContent = 'AI menulis & mengirim…';
-      const r = await post('api/leads/' + id + '/followup', {});
-      toast(r.message || 'Follow up diproses', r.sent ? 'ok' : 'err');
+    if (act === 'send') {
+      const text = (leads.drafts[id]?.text || '').trim();
+      if (!text) { toast('Pesan masih kosong', 'err'); return; }
+      btn.textContent = 'Mengirim…';
+      const r = await post('api/leads/' + id + '/followup', { text });
+      toast(r.message || 'Diproses', r.sent ? 'ok' : 'err');
+      if (r.sent) delete leads.drafts[id];
       await loadLeads();
     } else {
-      await post('api/leads/' + id + '/action', { action: act, note });
+      await post('api/leads/' + id + '/action', { action: act });
       toast('Tersimpan', 'ok');
       await loadLeads();
     }
@@ -1613,16 +1607,17 @@ function initLeads() {
     const b = e.target.closest('[data-act]');
     if (b) leadAction(b.closest('.lead').dataset.id, b.dataset.act, b);
   });
+  $('#leadList').addEventListener('input', (e) => {
+    if (!e.target.matches('[data-draft]')) return;
+    const id = e.target.closest('.lead').dataset.id;
+    if (leads.drafts[id]) leads.drafts[id].text = e.target.value;
+  });
 }
 
 /* ---------- Pengaturan ---------- */
 const settingsState = { loaded: false, defaults: null };
 function fillSettings(v) {
-  $('#fuEnabled').checked = Boolean(v.enabled);
   $('#fuDays').value = v.after_days;
-  $('#fuMax').value = v.max;
-  $('#fuStart').value = v.hours_start;
-  $('#fuEnd').value = v.hours_end;
   $('#fuTemplate').value = v.template || '';
   $('#fuLang').value = v.template_lang || 'id';
 }
@@ -1632,8 +1627,6 @@ async function loadSettings() {
     const df = d.defaults || {};
     settingsState.defaults = df;
     fillSettings(d.settings || df);
-    const def = { after_days: df.after_days + ' hari', max: df.max + ' kali', hours: df.hours_start + '-' + df.hours_end, template: df.template || 'belum diisi', template_lang: df.template_lang };
-    document.querySelectorAll('#followupForm [data-default]').forEach((el) => { el.textContent = 'default: ' + def[el.dataset.default]; });
     $('#fuSaved').textContent = d.updated_at ? 'Terakhir disimpan ' + fmtDate(d.updated_at) : 'Belum pernah disimpan, memakai default';
     settingsState.loaded = true;
   } catch (err) {
@@ -1657,31 +1650,19 @@ function initSettingsForm() {
 }
 async function saveSettings(e) {
   e.preventDefault();
-  const ints = {};
-  for (const [id, key] of [['#fuDays', 'after_days'], ['#fuMax', 'max'], ['#fuStart', 'hours_start'], ['#fuEnd', 'hours_end']]) {
-    const el = $(id);
-    const raw = String(el.value).trim();
-    if (!/^\d+$/.test(raw) || Number(raw) < Number(el.min) || Number(raw) > Number(el.max)) {
-      el.setCustomValidity('Isi bilangan bulat ' + el.min + '-' + el.max);
-      el.reportValidity();
-      return;
-    }
-    ints[key] = Number(raw);
-  }
-  if (ints.hours_start === ints.hours_end) {
-    $('#fuEnd').setCustomValidity('Jam mulai dan sampai tidak boleh sama');
-    $('#fuEnd').reportValidity();
+  const days = $('#fuDays');
+  const raw = String(days.value).trim();
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 60) {
+    days.setCustomValidity('Isi bilangan bulat 1-60');
+    days.reportValidity();
     return;
   }
   const btn = $('#fuSave');
   btn.disabled = true;
   try {
-    const body = {
-      enabled: $('#fuEnabled').checked, ...ints,
-      template: $('#fuTemplate').value.trim(), template_lang: $('#fuLang').value.trim() || 'id',
-    };
+    const body = { after_days: Number(raw), template: $('#fuTemplate').value.trim(), template_lang: $('#fuLang').value.trim() || 'id' };
     await api('api/settings/followup', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    toast('Pengaturan tersimpan. Berlaku di jadwal follow up berikutnya.', 'ok');
+    toast('Pengaturan tersimpan.', 'ok');
     await loadSettings();
     loadLeads();
   } catch (err) {

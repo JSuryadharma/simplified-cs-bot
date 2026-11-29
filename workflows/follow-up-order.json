@@ -8,7 +8,7 @@
     "nodes": [
       {
         "parameters": {
-          "content": "# Kirim follow up order (dipanggil dashboard)\n\nFollow up order dijadwalkan dan ditulis AI oleh **backend dashboard** (dashboard/followup.mjs): tiap 15 menit backend mengecek lead yang diam N hari (menu Pengaturan), menulis pesan dengan OpenRouter, lalu memanggil webhook ini.\n\nWorkflow ini **hanya mengirim** pesan WhatsApp lewat nomor bisnis, karena token WhatsApp ada di credential n8n \"WhatsApp account\".\n\n`POST /webhook/followup/send` dengan header `x-dashboard-secret` = DASHBOARD_SEND_SECRET, body `{ payload }` (pesan Graph API type text atau template). Jawaban: respons Graph API apa adanya.\n\nDetail: docs/FOLLOW-UP.md",
+          "content": "# Kirim follow up (dipanggil dashboard)\n\nFollow up hanya dikirim setelah owner menekan tombol di **dashboard** (dashboard/followup.mjs): tombol *Follow up* meminta OpenRouter menulis draf, owner bisa mengubahnya, lalu *Kirim* memanggil webhook ini.\n\nWorkflow ini **hanya mengirim** pesan WhatsApp lewat nomor bisnis, karena token WhatsApp ada di credential n8n \"WhatsApp account\".\n\n`POST /webhook/followup/send` dengan header `x-dashboard-secret` = DASHBOARD_SEND_SECRET, body `{ payload }` (pesan Graph API type text atau template). Jawaban: respons Graph API apa adanya.\n\nDetail: docs/FOLLOW-UP.md",
           "height": 420,
           "width": 560,
           "color": 5

@@ -149,19 +149,12 @@ services:
       # (credential "WhatsApp account"); owner tidak bisa memberi perintah lewat WhatsApp.
       N8N_OWNER_WEBHOOK_URL: http://n8n:5678/webhook/owner/command
       DASHBOARD_SEND_SECRET: ${DASHBOARD_SEND_SECRET:-}
-      # Follow up order (dashboard/followup.mjs): scheduler di backend ini mengecek lead tiap
-      # FOLLOWUP_CHECK_MINUTES menit, menulis pesan dengan OpenRouter, lalu mengirim lewat webhook
-      # n8n followup/send (token WhatsApp tetap di n8n). FOLLOWUP_* / WA_FOLLOWUP_* hanya default;
-      # menu Pengaturan dashboard yang dipakai.
+      # Follow up (dashboard/followup.mjs): hanya lewat tombol owner. Draf ditulis OpenRouter, dikirim
+      # lewat webhook n8n followup/send (token WhatsApp tetap di n8n). FOLLOWUP_AFTER_DAYS /
+      # WA_FOLLOWUP_* hanya default; menu Pengaturan dashboard yang dipakai.
       N8N_FOLLOWUP_SEND_URL: http://n8n:5678/webhook/followup/send
       OPENROUTER_FALLBACK_MODELS: ${OPENROUTER_FALLBACK_MODELS:-}
-      FOLLOWUP_SCHEDULER: ${FOLLOWUP_SCHEDULER:-true}
-      FOLLOWUP_CHECK_MINUTES: ${FOLLOWUP_CHECK_MINUTES:-15}
-      FOLLOWUP_BATCH: ${FOLLOWUP_BATCH:-20}
       FOLLOWUP_AFTER_DAYS: ${FOLLOWUP_AFTER_DAYS:-3}
-      FOLLOWUP_MAX: ${FOLLOWUP_MAX:-1}
-      FOLLOWUP_ENABLED: ${FOLLOWUP_ENABLED:-true}
-      FOLLOWUP_HOURS: ${FOLLOWUP_HOURS:-9-19}
       WA_FOLLOWUP_TEMPLATE: ${WA_FOLLOWUP_TEMPLATE:-}
       WA_FOLLOWUP_TEMPLATE_LANG: ${WA_FOLLOWUP_TEMPLATE_LANG:-id}
       # Tab Knowledge: impor chat/dataset lewat webhook n8n, gambar disimpan langsung ke storage n8n
