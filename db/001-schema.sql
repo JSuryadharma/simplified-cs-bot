@@ -1,5 +1,5 @@
--- Skema bot Simplified CS Bot: bot.tickets, bot.orders, dan bot.order_leads (pelanggan yang
--- bilang mau order, untuk follow up).
+-- Skema bot Simplified CS Bot: bot.tickets, bot.orders, dan bot.order_leads (percakapan yang
+-- menggantung: order belum lanjut atau pertanyaan belum dijawab, untuk follow up).
 -- Pelanggan dikenali dari nomor WhatsApp (customer_phone) yang disimpan langsung di
 -- kedua tabel. Riwayat chat, gaya owner, dan knowledge tidak disimpan di sini:
 -- knowledge ada di Qdrant, keputusan balas/eskalasi dibuat model AI di workflow.
@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS bot.order_leads (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- Yang menggantung: 'order' (niat order belum lanjut) atau 'pertanyaan' (admin bertanya, pelanggan diam)
+ALTER TABLE bot.order_leads ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT 'order'
+  CHECK (reason IN ('order', 'pertanyaan'));
 CREATE UNIQUE INDEX IF NOT EXISTS order_leads_one_active_per_customer
   ON bot.order_leads (customer_phone) WHERE status IN ('open', 'followed_up');
 CREATE INDEX IF NOT EXISTS order_leads_status_idx ON bot.order_leads (status, updated_at DESC);
@@ -575,6 +578,7 @@ AS $$
     'customer_phone', l.customer_phone,
     'customer_name', coalesce(l.customer_name, 'Pelanggan'),
     'status', l.status,
+    'reason', l.reason,
     'intent_text', l.intent_text,
     'konteks_order', l.konteks_order,
     'last_customer_text', l.last_customer_text,
@@ -614,14 +618,18 @@ AS $$
 $$;
 
 -- Dipanggil workflow utama setelah keputusan AI untuk setiap pesan pelanggan.
--- Membuat lead bila pesan menunjukkan niat order; bila sudah ada lead aktif, catat chat terbaru.
+-- Membuat lead (percakapan yang perlu dipantau) bila pesan menunjukkan niat order (p_order_intent) atau
+-- balasan bot menanyakan sesuatu ke pelanggan (p_pending). Bila sudah ada lead aktif, catat chat terbaru;
+-- lead 'pertanyaan' ditutup sendiri bila pelanggan sudah menjawab dan bot tidak bertanya lagi.
+DROP FUNCTION IF EXISTS bot_api.track_lead(text, text, text, boolean, text, text);
 CREATE OR REPLACE FUNCTION bot_api.track_lead(
   p_phone text,
   p_name text,
   p_text text,
   p_order_intent boolean DEFAULT false,
   p_bot_reply text DEFAULT NULL,
-  p_konteks text DEFAULT NULL
+  p_konteks text DEFAULT NULL,
+  p_pending boolean DEFAULT false
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -633,6 +641,8 @@ DECLARE
   v_text text := nullif(trim(coalesce(p_text, '')), '');
   v_reply text := nullif(trim(coalesce(p_bot_reply, '')), '');
   v_konteks text := nullif(trim(coalesce(p_konteks, '')), '');
+  v_order boolean := coalesce(p_order_intent, false);
+  v_pending boolean := coalesce(p_pending, false);
   v_lead bot.order_leads%ROWTYPE;
   v_created boolean := false;
 BEGIN
@@ -645,21 +655,37 @@ BEGIN
   ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
 
   IF v_lead.id IS NULL THEN
-    IF NOT coalesce(p_order_intent, false) THEN
-      RETURN jsonb_build_object('tracked', false, 'reason', 'no_order_intent');
+    IF NOT v_order AND NOT v_pending THEN
+      RETURN jsonb_build_object('tracked', false, 'reason', 'nothing_pending');
     END IF;
-    INSERT INTO bot.order_leads(customer_phone, customer_name, intent_text, konteks_order,
+    INSERT INTO bot.order_leads(customer_phone, customer_name, reason, intent_text, konteks_order,
                                 last_customer_text, last_customer_at, last_bot_text, last_bot_at)
-    VALUES (v_phone, nullif(trim(p_name), ''), v_text, v_konteks, v_text, now(), v_reply,
+    VALUES (v_phone, nullif(trim(p_name), ''), CASE WHEN v_order THEN 'order' ELSE 'pertanyaan' END,
+            CASE WHEN v_order THEN v_text END, v_konteks, v_text, now(), v_reply,
             CASE WHEN v_reply IS NOT NULL THEN now() END)
     RETURNING * INTO v_lead;
     v_created := true;
+  ELSIF v_lead.reason = 'pertanyaan' AND NOT v_order AND NOT v_pending THEN
+    -- Pelanggan sudah menjawab dan admin tidak menunggu apa-apa lagi: tidak menggantung lagi
+    UPDATE bot.order_leads SET
+      status = 'closed',
+      customer_name = coalesce(nullif(trim(p_name), ''), customer_name),
+      last_customer_text = coalesce(v_text, last_customer_text),
+      last_customer_at = now(),
+      last_bot_text = coalesce(v_reply, last_bot_text),
+      last_bot_at = CASE WHEN v_reply IS NOT NULL THEN now() ELSE last_bot_at END,
+      owner_note = coalesce(owner_note, 'Selesai: pelanggan sudah membalas'),
+      last_error = NULL,
+      updated_at = now()
+    WHERE id = v_lead.id
+    RETURNING * INTO v_lead;
   ELSE
     -- Pelanggan membalas (juga setelah follow up): lead kembali "open" dan jam idle mulai dari nol
     UPDATE bot.order_leads SET
       status = 'open',
+      reason = CASE WHEN v_order THEN 'order' ELSE reason END,
       customer_name = coalesce(nullif(trim(p_name), ''), customer_name),
-      intent_text = coalesce(intent_text, CASE WHEN p_order_intent THEN v_text END),
+      intent_text = coalesce(intent_text, CASE WHEN v_order THEN v_text END),
       konteks_order = coalesce(v_konteks, konteks_order),
       last_customer_text = coalesce(v_text, last_customer_text),
       last_customer_at = now(),
@@ -675,7 +701,7 @@ BEGIN
 END
 $$;
 
--- Lead yang jatuh tempo untuk follow up otomatis (workflow cron follow-up-order).
+-- Lead yang perlu di-follow up (dashboard). Follow up hanya dikirim lewat tombol owner.
 -- Syarat: aktif, belum ada order baru, tidak ada tiket yang menunggu owner, follow up < p_max,
 -- dan tidak ada aktivitas selama p_days hari. p_lead_id = follow up satu lead sekarang (dari dashboard),
 -- tanpa syarat jumlah hari / jumlah follow up.

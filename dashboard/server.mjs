@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { resolveReplyImage, ReplyImageError, REPLY_DIR, REPLY_FILE } from './reply-image.mjs';
 import { KB_CATEGORIES, KB_CATEGORY_LABELS, buildEdit, applyEditToDataset, formatDataset } from './knowledge-edit.mjs';
-import { runFollowups, envDefaults, effectiveSettings, validateSettings, SETTING_LIMITS } from './followup.mjs';
+import { draftFollowup, sendFollowup, envDefaults, effectiveSettings, validateSettings, SETTING_LIMITS } from './followup.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4000);
@@ -24,8 +24,6 @@ const TZ = process.env.TZ || 'Asia/Jakarta';
 // Pengiriman WhatsApp lewat webhook n8n followup/send karena token WhatsApp ada di credential n8n.
 const N8N_FOLLOWUP_SEND_URL = process.env.N8N_FOLLOWUP_SEND_URL ||
   (N8N_OWNER_WEBHOOK_URL ? N8N_OWNER_WEBHOOK_URL.replace(/owner\/command\/?$/, 'followup/send') : '');
-const FOLLOWUP_CHECK_MINUTES = Math.max(1, Number(process.env.FOLLOWUP_CHECK_MINUTES || 15));
-const FOLLOWUP_BATCH = Math.max(1, Number(process.env.FOLLOWUP_BATCH || 20));
 const LM_FALLBACK_MODELS = String(process.env.OPENROUTER_FALLBACK_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean);
 // Default pengaturan follow up dari .env; nilai dari menu Pengaturan (bot.settings 'followup') menang.
 const FOLLOWUP_DEFAULTS = envDefaults(process.env);
@@ -36,7 +34,7 @@ async function followupSettings() {
   return { settings: effectiveSettings(FOLLOWUP_DEFAULTS, saved), saved, defaults: FOLLOWUP_DEFAULTS, limits: SETTING_LIMITS, updated_at: row?.updated_at || null };
 }
 
-const LEAD_ACTIONS = new Set(['manual_followup', 'converted', 'closed', 'open']);
+const LEAD_ACTIONS = new Set(['closed', 'open']);
 // Impor knowledge: gambar disimpan ke storage n8n (bind mount), chat/dataset diproses webhook n8n.
 const N8N_IMPORT_WEBHOOK_URL = process.env.N8N_IMPORT_WEBHOOK_URL || '';
 const IMPORT_API_KEY = process.env.IMPORT_API_KEY || '';
@@ -166,7 +164,7 @@ async function ownerCommand(body) {
   return { status: res.status, data };
 }
 
-// ---------- Follow up order (backend) ----------
+// ---------- Follow up (hanya lewat tombol di dashboard, tanpa kiriman otomatis) ----------
 async function followupLlm(requestBody) {
   const res = await fetch(`${LM_BASE}/chat/completions`, {
     method: 'POST',
@@ -203,31 +201,11 @@ const followupDeps = {
   llm: followupLlm,
   sendWa: followupSendWa,
   tz: TZ,
-  batch: FOLLOWUP_BATCH,
   log: (msg) => process.stdout.write(`[follow-up] ${msg}\n`),
 };
 
-// Satu putaran pada satu waktu (jadwal dan tombol tidak boleh mengirim dobel)
-let followupRunning = null;
-async function runFollowupsOnce(options = {}) {
-  while (followupRunning) await followupRunning.catch(() => {});
-  followupRunning = runFollowups(followupDeps, options);
-  try { return await followupRunning; } finally { followupRunning = null; }
-}
-
-function startFollowupScheduler() {
-  const tick = async () => {
-    try {
-      const out = await runFollowupsOnce();
-      if (out.results.length) followupDeps.log(`jadwal: ${out.results.filter((r) => r.sent).length}/${out.results.length} terkirim`);
-    } catch (err) {
-      followupDeps.log(`jadwal gagal: ${err.message}`);
-    }
-  };
-  setTimeout(tick, 30_000);
-  setInterval(tick, FOLLOWUP_CHECK_MINUTES * 60_000);
-  followupDeps.log(`scheduler aktif, cek tiap ${FOLLOWUP_CHECK_MINUTES} menit`);
-}
+// Satu kiriman per percakapan pada satu waktu (klik dobel tidak mengirim dua kali)
+const followupSending = new Set();
 
 function dayRange(dateStr) {
   const start = new Date(`${dateStr}T00:00:00`);
@@ -605,7 +583,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.status, result.data);
     }
 
-    // Lead order: pelanggan yang bilang mau order (bot.order_leads)
+    // Follow up: percakapan yang menggantung (bot.order_leads)
     if (req.method === 'GET' && path === '/api/leads') {
       const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
       const [leads, cfg] = await Promise.all([callRpc('dashboard_leads', { p_scope: scope }), followupSettings()]);
@@ -613,7 +591,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { count: leads.length, config, leads });
     }
 
-    // Menu Pengaturan: follow up order
+    // Menu Pengaturan: follow up
     if (req.method === 'GET' && path === '/api/settings/followup') {
       return json(res, 200, await followupSettings());
     }
@@ -634,11 +612,26 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, lead);
     }
 
+    // Tombol "Follow up": AI menulis draf (belum dikirim)
+    if (req.method === 'POST' && /^\/api\/leads\/[0-9a-f-]{36}\/draft$/i.test(path)) {
+      const out = await draftFollowup(followupDeps, path.split('/')[3]);
+      if (!out.ok) return json(res, out.status, { error: 'lead_not_active', message: out.error });
+      return json(res, 200, out);
+    }
+
+    // Tombol "Kirim": kirim draf (boleh sudah diedit owner)
     if (req.method === 'POST' && /^\/api\/leads\/[0-9a-f-]{36}\/followup$/i.test(path)) {
-      const out = await runFollowupsOnce({ leadId: path.split('/')[3] });
-      const r = out.results[0];
-      if (!r) return json(res, 409, { error: 'lead_not_active', message: 'Lead tidak aktif lagi (sudah order / ditutup).' });
-      return json(res, 200, { ...r, message: r.sent ? 'Follow up terkirim.' : 'Follow up tidak terkirim: ' + r.error });
+      const leadId = path.split('/')[3];
+      const body = await readBody(req);
+      if (followupSending.has(leadId)) return json(res, 409, { error: 'busy', message: 'Follow up untuk pelanggan ini sedang dikirim.' });
+      followupSending.add(leadId);
+      try {
+        const out = await sendFollowup(followupDeps, leadId, String(body.text || '').slice(0, 2000));
+        if (!out.ok) return json(res, out.status, { error: 'not_sent', message: out.error });
+        return json(res, 200, { ...out, message: out.sent ? 'Follow up terkirim.' : 'Follow up tidak terkirim: ' + out.error });
+      } finally {
+        followupSending.delete(leadId);
+      }
     }
 
     // Ringkasan order oleh AI (dulu perintah WhatsApp /pesanan).
@@ -734,5 +727,4 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   process.stdout.write(`[wa-dashboard] listening on :${PORT}${BASE_PATH} (tz=${TZ})\n`);
-  if (!/^(false|0|off|no)$/i.test(String(process.env.FOLLOWUP_SCHEDULER || 'true'))) startFollowupScheduler();
 });
