@@ -56,7 +56,7 @@ import: backup-workflow
 	$(COMPOSE) exec n8n n8n publish:workflow --id=$(FOLLOWUP_ID)
 	$(COMPOSE) restart n8n
 
-# Hanya workflow follow up order (workflow utama tidak disentuh).
+# Hanya workflow kirim follow up order (workflow utama tidak disentuh).
 import-followup: backup-workflow
 	$(COMPOSE) exec n8n n8n import:workflow --input=/$(FOLLOWUP_FILE)
 	$(COMPOSE) exec n8n n8n publish:workflow --id=$(FOLLOWUP_ID)

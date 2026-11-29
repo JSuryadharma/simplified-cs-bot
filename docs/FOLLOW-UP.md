@@ -19,11 +19,20 @@ dashboard, dan di-follow up otomatis dengan pesan yang ditulis AI.
    Tombol: **Follow up sekarang (AI)**, **Sudah saya hubungi** (owner menghubungi sendiri),
    **Sudah order**, **Tidak jadi**, **Salin draf** (bila pesan belum terkirim).
    Lead otomatis jadi "Sudah order" bila ada `bot.orders` untuk nomor itu setelah niat order pertama.
-3. **Cron** (workflow terpisah `workflows/follow-up-order.json`, id `follow-up-order`, ikut diimpor `make import`):
-   tiap jam di menit 5, hanya di jam kirim, ambil lead dari `rpc/followup_due`,
-   minta OpenRouter menulis pesan (bahasa santai, panggil "kak", sebut produk yang diminta,
-   satu pertanyaan ringan, tanpa harga/promo karangan, tanpa emoji kecuali sesekali 🙏🏻),
-   kirim lewat nomor bisnis, lalu catat hasilnya di `rpc/mark_followup`.
+3. **Scheduler di backend dashboard** (`dashboard/followup.mjs`, jalan di service `wa-dashboard`):
+   tiap `FOLLOWUP_CHECK_MINUTES` menit (default 15), hanya di jam kirim, backend:
+   - membaca pengaturan (menu Pengaturan),
+   - mengambil lead jatuh tempo dari `rpc/followup_due`,
+   - meminta OpenRouter menulis pesan (bahasa santai, panggil "kak", sebut produk yang diminta,
+     satu pertanyaan ringan untuk konfirmasi ulang, tanpa harga/promo karangan, tanpa emoji kecuali
+     sesekali 🙏🏻),
+   - mengirim lewat webhook n8n `followup/send`, lalu mencatat hasilnya di `rpc/mark_followup`.
+   Tombol **Follow up sekarang (AI)** menjalankan hal yang sama untuk satu lead dan langsung
+   menampilkan hasilnya.
+4. **Pengiriman WhatsApp** (workflow n8n `workflows/follow-up-order.json`, "Kirim Follow Up Order",
+   ikut `make import`): hanya webhook `POST /webhook/followup/send` (header `x-dashboard-secret`)
+   yang meneruskan pesan ke Graph API lewat nomor bisnis. n8n tetap dipakai untuk langkah ini saja
+   karena token WhatsApp disimpan di credential n8n "WhatsApp account", bukan di `.env`.
 
 Lead **tidak** di-follow up otomatis bila: sudah ada order baru, ada tiket yang masih menunggu
 owner (yang perlu bergerak owner, bukan pelanggan), sudah mencapai batas follow up, atau ditandai
@@ -32,21 +41,22 @@ selesai/tidak jadi. Percobaan yang gagal tidak diulang sebelum lewat N hari lagi
 ## Pengaturan (menu Pengaturan di dashboard)
 
 Semua pengaturan follow up diubah dari dashboard, tab **Pengaturan** -> *Follow up order*, dan
-langsung berlaku di jadwal berikutnya (tanpa restart). Disimpan di tabel `bot.settings`
-(key `followup`) dan dibaca workflow lewat `rpc/get_settings`. Kolom yang dikosongkan memakai
+langsung berlaku di pengecekan berikutnya (tanpa restart). Disimpan di tabel `bot.settings`
+(key `followup`) dan dibaca backend dashboard lewat `rpc/get_settings`. Kolom yang dikosongkan memakai
 default dari `.env`:
 
 | Di menu Pengaturan | Default (.env) | Nilai awal | Arti |
 |---|---|---|---|
-| Follow up otomatis | `FOLLOWUP_ENABLED` | `true` | Cron aktif. Tombol "Follow up sekarang" tetap jalan walau mati. |
+| Follow up otomatis | `FOLLOWUP_ENABLED` | `true` | Scheduler mengirim otomatis. Tombol "Follow up sekarang" tetap jalan walau mati. |
 | Follow up setelah N hari | `FOLLOWUP_AFTER_DAYS` | `3` | Hari tanpa aktivitas (boleh desimal, mis. `0.5`). |
 | Maksimal follow up | `FOLLOWUP_MAX` | `1` | Per lead (termasuk "Sudah saya hubungi"). |
 | Jam kirim | `FOLLOWUP_HOURS` | `9-19` | Zona `GENERIC_TIMEZONE`. |
 | Nama template WhatsApp | `WA_FOLLOWUP_TEMPLATE` | kosong | Template untuk follow up > 24 jam (lihat di bawah). |
 | Bahasa template | `WA_FOLLOWUP_TEMPLATE_LANG` | `id` | Kode bahasa template. |
 
-Hanya di `.env`: `FOLLOWUP_BATCH` (default 20 lead per jalan) dan `WA_BUSINESS_PHONE_NUMBER_ID`
-(default `1206698449192012`, sama dengan workflow utama).
+Hanya di `.env`: `FOLLOWUP_CHECK_MINUTES` (default 15), `FOLLOWUP_BATCH` (default 20 lead per
+pengecekan), `FOLLOWUP_SCHEDULER=false` untuk mematikan scheduler sama sekali (mis. dashboard
+kedua), dan `WA_BUSINESS_PHONE_NUMBER_ID` (n8n, default `1206698449192012`, sama dengan workflow utama).
 
 ## Aturan 24 jam WhatsApp (penting)
 
@@ -54,7 +64,7 @@ WhatsApp Cloud API hanya mengizinkan pesan bebas (teks biasa) dalam **24 jam sej
 terakhir pelanggan**. Follow up 3 hari kemudian selalu di luar jendela itu, jadi harus memakai
 **pesan template** yang sudah disetujui Meta. Tanpa template, Meta menolak dengan error 131047.
 
-Perilaku workflow:
+Perilaku backend:
 - pelanggan chat < 24 jam lalu (biasanya hanya lewat tombol "Follow up sekarang"): teks biasa;
 - > 24 jam dan nama template diisi di menu Pengaturan: kirim template, pesan AI masuk ke variabel `{{1}}`;
 - > 24 jam dan template kosong: **tidak dikirim**. Draf pesan AI dan alasannya tampil di dashboard
@@ -85,16 +95,17 @@ Pesan template Marketing dikenai biaya per pesan oleh Meta.
 ```bash
 cd ~/simplified-cs-bot && git pull
 make db-migrate FILE=db/001-schema.sql      # tabel bot.order_leads, bot.settings + fungsi (aman diulang)
-make import                                  # workflow utama + cron follow up (backup otomatis dulu)
+make import                                  # workflow utama + "Kirim Follow Up Order" (backup otomatis dulu)
 docker compose --env-file .env up -d wa-dashboard
 ```
 
-Lalu di editor n8n buka workflow **Follow Up Order Terhenti**, cek node *Kirim Follow Up WA*
+Lalu di editor n8n buka workflow **Kirim Follow Up Order**, cek node *Kirim Follow Up WA*
 memakai credential "WhatsApp account" (pilih ulang bila tanda merah), dan pastikan workflow aktif.
+Log scheduler: `docker compose --env-file .env logs -f wa-dashboard | grep follow-up`.
 
 ## Uji
 
-- Tanpa n8n: `node tests/follow-up-order.test.mjs`.
+- Tanpa n8n: `node tests/follow-up-order.test.mjs` (backend dashboard + workflow kirim).
 - Coba cepat di server: isi "Follow up setelah" `0.01` hari di menu Pengaturan sementara, chat "mau order kaos" dari nomor
   uji, tunggu ~15 menit lalu klik "Follow up sekarang (AI)" di dashboard (masih dalam 24 jam,
   jadi terkirim sebagai teks biasa). Kembalikan ke 3 setelahnya.

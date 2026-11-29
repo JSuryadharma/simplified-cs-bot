@@ -223,8 +223,8 @@ compose, tanpa dependency eksternal). Di server, dashboard dilayani nginx di con
   Tiket selesai punya tombol *Kirim ulang jawaban*.
 - **Follow up order** — pelanggan yang bilang mau order tetapi chatnya terhenti (tabel
   `bot.order_leads`), dengan tombol follow up AI / tandai sudah dihubungi / sudah order /
-  tidak jadi. Workflow cron `workflows/follow-up-order.json` (ikut `make import`) mengirim
-  follow up yang ditulis AI setelah N hari (default 3). Hari, batas, jam kirim, dan template
+  tidak jadi. Scheduler di backend dashboard (`dashboard/followup.mjs`) mengirim follow up yang
+  ditulis AI setelah N hari (default 3); n8n (`workflows/follow-up-order.json`) hanya mengirim WhatsApp. Hari, batas, jam kirim, dan template
   diatur di tab **Pengaturan**. Lewat 24 jam WhatsApp butuh template. Detail: [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
 - **Ringkasan order per tanggal** — perbandingan order (judul item, pcs, tipe item,
   nilai) antara tanggal terpilih dan hari sebelumnya, plus *Ringkasan order oleh AI*
