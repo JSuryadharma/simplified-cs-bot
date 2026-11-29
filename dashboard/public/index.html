@@ -332,6 +332,26 @@
     #kbKpis .kpi { padding: 10px 12px; }
     #kbKpis .kpi .value { font-size: 18px; }
   }
+
+  /* Follow up (lead order) */
+  .leads { width: 100%; overflow-y: auto; }
+  .leads-wrap { width: 100%; max-width: 1100px; margin: 0 auto; padding: 20px; display: grid; gap: 12px; align-content: start; }
+  #leadList { display: grid; gap: 12px; }
+  .lead { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 8px; }
+  .lead-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lead-head .name { font-weight: 700; }
+  .lead-head a { color: var(--muted); font-size: 12.5px; text-decoration: none; }
+  .lead-head .idle { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+  .lead dl { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  .lead dt { color: var(--muted); }
+  .lead dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .lead .draft { background: var(--panel-2); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
+  .lead .err { color: var(--red); background: var(--red-soft); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; }
+  .badge.open { background: var(--amber-soft); color: var(--amber); }
+  .badge.followed_up { background: var(--blue-soft); color: var(--blue); }
+  .badge.converted { background: var(--green-soft); color: var(--green); }
+  .badge.closed { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
+  @media (max-width: 640px) { .lead dl { grid-template-columns: 1fr; } .lead dt { margin-top: 4px; } }
 </style>
 </head>
 <body>
@@ -339,6 +359,7 @@
   <div class="brand">SaViOr Admin <small>WhatsApp</small></div>
   <nav class="tabs">
     <button class="tab active" data-view="tickets">Tiket <span class="count" id="tabCount"></span></button>
+    <button class="tab" data-view="leads">Follow up <span class="count" id="leadCount"></span></button>
     <button class="tab" data-view="orders">Order</button>
     <button class="tab" data-view="knowledge">Knowledge</button>
     <button class="tab" data-view="kbimport">Impor &amp; cek</button>
@@ -368,6 +389,20 @@
     </div>
   </section>
 
+  <section class="view leads" id="view-leads">
+    <div class="leads-wrap">
+      <div class="toolbar">
+        <div class="filters" id="leadFilters">
+          <button class="filter active" data-filter="open">Belum di-follow up</button>
+          <button class="filter" data-filter="followed_up">Menunggu balasan</button>
+          <button class="filter" data-filter="all">Riwayat</button>
+        </div>
+        <input class="search" id="leadSearch" type="search" placeholder="Cari nama, nomor, atau isi…" style="max-width:260px">
+      </div>
+      <div class="hint" id="leadHint"></div>
+      <div id="leadList"><div class="empty">Memuat…</div></div>
+    </div>
+  </section>
   <section class="view orders" id="view-orders">
     <div class="orders-wrap">
       <div class="toolbar">
@@ -1274,17 +1309,138 @@ function initKnowledge() {
   });
 }
 
+/* ---------- Follow up (lead order) ---------- */
+const LEAD_STATUS = { open: 'Belum di-follow up', followed_up: 'Menunggu balasan', converted: 'Sudah order', closed: 'Tidak jadi' };
+const leads = { items: [], config: null, filter: 'open', query: '', scope: 'active' };
+const isActiveLead = (l) => l.status === 'open' || l.status === 'followed_up';
+// Waktu chat terakhir (pelanggan atau balasan), tanpa percobaan follow up yang gagal
+const leadChatAt = (l) => Math.max(...[l.last_customer_at, l.last_bot_at, l.first_intent_at].filter(Boolean).map((t) => new Date(t).getTime()));
+function leadIdle(l) {
+  const days = (Date.now() - leadChatAt(l)) / 86400000;
+  return days < 1 ? 'diam ' + Math.max(1, Math.round(days * 24)) + ' jam' : 'diam ' + Math.floor(days) + ' hari';
+}
+function leadSchedule(l) {
+  const c = leads.config || {};
+  if (!isActiveLead(l)) return '';
+  if (l.open_ticket_code) return 'Tidak di-follow up otomatis: tiket #' + l.open_ticket_code + ' masih menunggu owner.';
+  if (!c.enabled) return 'Follow up otomatis dimatikan (FOLLOWUP_ENABLED=false).';
+  if (l.followup_count >= c.max) return 'Sudah ' + l.followup_count + 'x follow up (maks ' + c.max + '). Lanjutkan manual bila perlu.';
+  const due = new Date(new Date(l.last_activity_at).getTime() + c.after_days * 86400000);
+  const note = c.template_configured ? '' : ' Template WhatsApp belum diisi, jadi hanya draf yang dibuat.';
+  return (due <= new Date() ? 'Follow up otomatis: di jadwal berikutnya (jam kirim).' : 'Follow up otomatis: ' + fmtDate(due.toISOString()) + '.') + note;
+}
+function renderLeads() {
+  const q = leads.query.trim().toLowerCase();
+  const list = leads.items.filter((l) => leads.filter === 'all' || l.status === leads.filter)
+    .filter((l) => !q || [l.customer_name, l.customer_phone, l.intent_text, l.konteks_order, l.last_customer_text].join(' ').toLowerCase().includes(q));
+  // Yang paling lama diam di atas; riwayat urut terbaru
+  if (leads.filter !== 'all') list.sort((a, b) => leadChatAt(a) - leadChatAt(b));
+  const c = leads.config;
+  $('#leadHint').textContent = c ? 'Pelanggan yang bilang mau order. Follow up otomatis setelah ' + c.after_days + ' hari tanpa aktivitas, maks ' + c.max + 'x per pelanggan, pesan ditulis AI.' : '';
+  if (!list.length) { $('#leadList').innerHTML = '<div class="empty">Tidak ada pelanggan di daftar ini.</div>'; return; }
+  const row = (k, v) => v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : '';
+  $('#leadList').innerHTML = list.map((l) => {
+    const active = isActiveLead(l);
+    const phone = String(l.customer_phone || '');
+    return '<article class="lead" data-id="' + esc(l.lead_id) + '">' +
+      '<div class="lead-head"><span class="name">' + esc(l.customer_name) + '</span>' +
+      '<a href="https://wa.me/' + esc(phone) + '" target="_blank" rel="noopener">+' + esc(phone) + '</a>' +
+      '<span class="badge ' + esc(l.status) + '">' + esc(LEAD_STATUS[l.status] || l.status) + '</span>' +
+      (l.open_ticket_code ? '<span class="badge waiting_owner">Tiket #' + esc(l.open_ticket_code) + '</span>' : '') +
+      (l.order_number ? '<span class="badge resolved">Order ' + esc(l.order_number) + '</span>' : '') +
+      '<span class="idle" title="Chat terakhir ' + esc(fmtDate(new Date(leadChatAt(l)).toISOString())) + '">' + (active ? leadIdle(l) : fmtDate(l.updated_at)) + '</span></div>' +
+      '<dl>' + row('Niat order', l.intent_text) + row('Detail diketahui', l.konteks_order) +
+      row('Chat terakhir pelanggan', l.last_customer_text ? l.last_customer_text + (l.last_customer_at ? '  (' + fmtDate(l.last_customer_at) + ')' : '') : '') +
+      row('Balasan terakhir', l.last_bot_text) +
+      (l.followup_count ? row('Follow up', l.followup_count + 'x, terakhir ' + fmtDate(l.followed_up_at)) : '') +
+      row('Catatan owner', l.owner_note) + '</dl>' +
+      (l.last_followup_text ? '<div class="draft"><div class="muted" style="font-size:12px;margin-bottom:4px">' + (l.last_error ? 'Draf follow up (belum terkirim)' : 'Pesan follow up terakhir') + '</div>' + esc(l.last_followup_text) + '</div>' : '') +
+      (l.last_error ? '<div class="err">' + esc(l.last_error) + '</div>' : '') +
+      (active ? '<div class="muted" style="font-size:12.5px">' + esc(leadSchedule(l)) + '</div>' : '') +
+      '<div class="btn-row">' +
+      (active ? '<button class="btn sm" data-act="followup">Follow up sekarang (AI)</button>' +
+        '<button class="btn ghost sm" data-act="manual_followup">Sudah saya hubungi</button>' +
+        '<button class="btn ghost sm" data-act="converted">Sudah order</button>' +
+        '<button class="btn ghost sm" data-act="closed">Tidak jadi</button>'
+        : '<button class="btn ghost sm" data-act="open">Buka lagi</button>') +
+      (l.last_followup_text && l.last_error ? '<button class="btn ghost sm" data-act="copy">Salin draf</button>' : '') +
+      '</div></article>';
+  }).join('');
+}
+async function loadLeads() {
+  try {
+    const data = await api('api/leads?scope=' + (leads.filter === 'all' ? 'all' : 'active'));
+    leads.items = data.leads || [];
+    leads.config = data.config || null;
+    if (leads.filter !== 'all') {
+      const n = leads.items.filter((l) => l.status === 'open').length;
+      $('#leadCount').textContent = n ? String(n) : '';
+    }
+    renderLeads();
+  } catch (err) {
+    $('#leadList').innerHTML = '<div class="empty">Gagal memuat: ' + esc(err.message) + '</div>';
+  }
+}
+async function leadAction(id, act, btn) {
+  const lead = leads.items.find((l) => l.lead_id === id);
+  if (!lead) return;
+  if (act === 'copy') {
+    try { await navigator.clipboard.writeText(lead.last_followup_text); toast('Draf disalin', 'ok'); } catch { toast('Tidak bisa menyalin', 'err'); }
+    return;
+  }
+  if (act === 'followup' && !confirm('Kirim follow up yang ditulis AI ke ' + lead.customer_name + ' sekarang?')) return;
+  let note = null;
+  if (act === 'manual_followup' || act === 'closed') {
+    note = prompt(act === 'closed' ? 'Alasan tidak jadi (opsional):' : 'Catatan (opsional), mis. sudah ditelepon:', '');
+    if (note === null) return;
+  }
+  btn.disabled = true;
+  try {
+    if (act === 'followup') {
+      const r = await post('api/leads/' + id + '/followup', {});
+      toast(r.message || 'Follow up diproses', 'ok');
+      setTimeout(loadLeads, 8000);
+      setTimeout(loadLeads, 20000);
+    } else {
+      await post('api/leads/' + id + '/action', { action: act, note });
+      toast('Tersimpan', 'ok');
+      await loadLeads();
+    }
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+function initLeads() {
+  $('#leadFilters').addEventListener('click', (e) => {
+    const b = e.target.closest('.filter');
+    if (!b) return;
+    const wasAll = leads.filter === 'all';
+    leads.filter = b.dataset.filter;
+    $('#leadFilters').querySelectorAll('.filter').forEach((x) => x.classList.toggle('active', x === b));
+    if (wasAll !== (leads.filter === 'all')) loadLeads(); else renderLeads();
+  });
+  $('#leadSearch').addEventListener('input', (e) => { leads.query = e.target.value; renderLeads(); });
+  $('#leadList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (b) leadAction(b.closest('.lead').dataset.id, b.dataset.act, b);
+  });
+}
+
 /* ---------- Wiring ---------- */
 function switchView(name) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
   if (name === 'orders' && !state.ordersLoaded) loadOrdersView();
+  if (name === 'leads') loadLeads();
   if ((name === 'knowledge' || name === 'kbimport') && !kb.loaded) loadKnowledge();
   try { localStorage.setItem('wa-dash-view', name); } catch {}
 }
 
 function init() {
   initKnowledge();
+  initLeads();
   $('#datePicker').value = localDate();
   $('#monthPicker').value = localDate().slice(0, 7);
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
@@ -1292,7 +1448,7 @@ function init() {
     const b = e.target.closest('.filter');
     if (!b) return;
     state.filter = b.dataset.filter;
-    document.querySelectorAll('.filter').forEach((x) => x.classList.toggle('active', x === b));
+    $('#filters').querySelectorAll('.filter').forEach((x) => x.classList.toggle('active', x === b));
     renderList();
   });
   $('#search').addEventListener('input', (e) => { state.query = e.target.value; renderList(); });
@@ -1307,6 +1463,7 @@ function init() {
   $('#refreshBtn').addEventListener('click', () => {
     loadHealth();
     loadTickets();
+    loadLeads();
     if (state.ordersLoaded) loadOrdersView();
     if (kb.loaded) loadKnowledge();
   });
@@ -1315,6 +1472,7 @@ function init() {
   try { saved = localStorage.getItem('wa-dash-view') || 'tickets'; } catch {}
   switchView(saved);
   loadHealth().then(loadTickets);
+  if (saved !== 'leads') loadLeads();
   setInterval(() => { if (document.visibilityState === 'visible') loadTickets(); }, 30000);
 }
 

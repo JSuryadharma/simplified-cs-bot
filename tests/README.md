@@ -56,3 +56,16 @@ Eskalasi hanya membuka tiket di dashboard, tanpa pesan WhatsApp ke owner:
 ```bash
 node tests/escalation.test.mjs
 ```
+
+## Tes follow up order
+
+Deteksi niat order di workflow utama (node **Siapkan Catat Lead**) dan workflow cron
+`workflows/follow-up-order.json` (parameter jadwal, prompt AI, perapian pesan, payload WhatsApp
+text/template, aturan 24 jam). Kode node ada di `workflows/snippets/*follow-up*.js` dan
+`catat-lead-order.js`. Tanpa n8n:
+
+```bash
+node tests/follow-up-order.test.mjs
+```
+
+Lihat `docs/FOLLOW-UP.md`.
