@@ -12,3 +12,4 @@ n8n_data/
 # Chat WhatsApp asli pelanggan dan hasil uji yang memuat nomor owner
 knowledge/sources/
 tests/results/
+tests/sandbox/wa-admin-sandbox.json

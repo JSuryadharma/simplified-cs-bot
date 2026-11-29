@@ -1,20 +1,26 @@
 # Uji percakapan chatbot
 
-Kasus ada di `conversations/cases.json` (pelanggan dengan/tanpa gambar, dan perintah owner).
-Tes berjalan di instance n8n sandbox (port 5679) dengan salinan data n8n; node WhatsApp
-diganti HTTP ke `mock-whatsapp`, jadi tidak ada pesan yang keluar ke Meta dan workflow live
-tidak disentuh. Data uji (kontak 62899…, order TEST-…) tetap masuk ke database bot.
+Skenario pelanggan konveksi (sapaan, pertanyaan produk/harga/MOQ/bahan/ukuran, permintaan gambar, alur
+order dengan tombol maupun mengetik, status pesanan, komplain, di luar topik, tiket terbuka, pesan beruntun,
+follow up) ada di `scenarios/scenarios.json`; daftar dan kriteria lulus go-live di `scenarios/SKENARIO.md`.
+
+Tes berjalan di n8n **sandbox** (port 5679) dengan workflow dari `workflows/wa-admin-lengkap.json`:
+node WhatsApp diganti HTTP ke `mock-whatsapp`, tanpa credential WhatsApp, database bot terpisah
+(`db-test` + PostgREST di 127.0.0.1:3012). Tidak ada pesan ke Meta, workflow/database live tidak disentuh,
+dan tiket uji tidak muncul di dashboard. Model AI sama dengan live (OpenRouter, butuh `OPENROUTER_API_KEY`).
 
 ```bash
-bash tests/sandbox/setup.sh                 # salin data + jalankan sandbox
-node tests/run-conversation-tests.mjs       # semua kasus (atau: C09,C10)
-bash tests/sandbox/setup.sh down            # hentikan sandbox + hapus salinan data
+bash tests/sandbox/setup.sh                 # sandbox dari workflow di repo (atau: setup.sh file-export.json)
+node tests/scenarios/run.mjs                # semua skenario (atau: A1,E1 / grup: E), 4 paralel
+node tests/scenarios/run.mjs --repeat 2     # ulang 2x untuk cek konsistensi LLM
+bash tests/sandbox/setup.sh down            # hentikan sandbox + hapus data uji
 ```
 
-Uji dengan perbaikan akses file aset:
-`SANDBOX_BLOCK_N8N_FILES=false SANDBOX_RESTRICT_FILE_ACCESS_TO=/home/node/.n8n/storage bash tests/sandbox/setup.sh`
+Hasil tersimpan di `results/scenarios-<waktu>.md` dan `.json` (tidak di-commit): setiap balasan bot,
+tombol opsi, gambar, tiket, lead, keputusan AI, dan cek yang gagal.
 
-Hasil tersimpan di `results/` (JSON per run + `report.html`).
+Kode node **Siapkan Keputusan AI** (prompt) dan **Parse Keputusan AI** (guardrail) ada di
+`workflows/snippets/`; setelah mengubah snippet jalankan `node scripts/sync-snippets.mjs`.
 
 ## Tes pemecah balasan
 

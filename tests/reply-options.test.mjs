@@ -65,7 +65,7 @@ test('prompt: order ditanya satu per satu, opsi desain dan jenis produk, schema 
   assert.match(system, /TANYA SATU PER SATU/);
   assert.match(system, /\["Sudah ada desain", "Butuh referensi"\]/);
   assert.match(system, /Kalau boleh tau kakak mau order jenis apa\?/);
-  assert.match(system, /JANGAN menulis daftar opsi/);
+  assert.match(system, /JANGAN menyebut pilihan-pilihannya di dalam reply/);
   const schema = body.response_format.json_schema.schema;
   assert.deepEqual(schema.properties.opsi, { type: 'array', items: { type: 'string' } });
   assert.ok(schema.required.includes('opsi'));

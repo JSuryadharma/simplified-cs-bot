@@ -173,16 +173,29 @@ BEGIN
   SELECT coalesce(jsonb_agg(bot.order_json(o) ORDER BY o.updated_at DESC), '[]'::jsonb) INTO v_orders
   FROM (SELECT * FROM bot.orders WHERE customer_phone = v_phone ORDER BY updated_at DESC LIMIT 20) o;
 
-  -- Riwayat chat tidak disimpan. Bila pelanggan sedang membalas pesan follow up order,
-  -- kirim pesan follow up itu sebagai konteks supaya AI tahu apa yang ditanyakan.
+  -- Riwayat chat tidak disimpan. Konteks singkat diambil dari lead aktif (bot.order_leads):
+  -- chat terakhir pelanggan + balasan terakhir admin (atau pesan follow up) dan konteks order,
+  -- supaya pelanggan yang menjawab pertanyaan admin dengan mengetik (bukan tombol) tetap nyambung.
   SELECT * INTO v_lead FROM bot.order_leads
-  WHERE customer_phone = v_phone AND status = 'followed_up' AND last_followup_text IS NOT NULL
-    AND followed_up_at > now() - interval '14 days'
-  ORDER BY followed_up_at DESC LIMIT 1;
+  WHERE customer_phone = v_phone AND status IN ('open', 'followed_up')
+    AND CASE WHEN status = 'followed_up' AND last_followup_text IS NOT NULL
+             THEN followed_up_at > now() - interval '14 days'
+             ELSE greatest(last_bot_at, last_customer_at) > now() - interval '3 days' END
+  ORDER BY updated_at DESC LIMIT 1;
   IF v_lead.id IS NOT NULL THEN
-    v_recent := jsonb_build_array(jsonb_build_object(
-      'sender', 'bot', 'type', 'follow_up_order', 'text', v_lead.last_followup_text,
-      'time', v_lead.followed_up_at, 'konteks_order', v_lead.konteks_order));
+    IF v_lead.last_customer_text IS NOT NULL THEN
+      v_recent := v_recent || jsonb_build_array(jsonb_build_object(
+        'sender', 'customer', 'text', v_lead.last_customer_text, 'time', v_lead.last_customer_at));
+    END IF;
+    IF v_lead.status = 'followed_up' AND v_lead.last_followup_text IS NOT NULL THEN
+      v_recent := v_recent || jsonb_build_array(jsonb_build_object(
+        'sender', 'bot', 'type', 'follow_up_order', 'text', v_lead.last_followup_text,
+        'time', v_lead.followed_up_at, 'konteks_order', v_lead.konteks_order));
+    ELSIF v_lead.last_bot_text IS NOT NULL THEN
+      v_recent := v_recent || jsonb_build_array(jsonb_build_object(
+        'sender', 'bot', 'type', 'balasan_terakhir', 'text', v_lead.last_bot_text,
+        'time', v_lead.last_bot_at, 'konteks_order', v_lead.konteks_order));
+    END IF;
   END IF;
 
   RETURN jsonb_build_object(
