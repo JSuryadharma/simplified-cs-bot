@@ -262,6 +262,19 @@
   .mode small { display: block; color: var(--muted); font-size: 12px; }
   .mode.on { border-color: var(--accent); background: var(--accent-soft); }
   .mode.danger.on { border-color: var(--red); background: var(--red-soft); }
+  .kb-import-form { display: grid; gap: 14px; margin-top: 14px; }
+  .kb-import-form .kb-field { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .kb-import-form .kb-field[hidden] { display: none; }
+  .kb-import-form input[type=text] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: var(--ink); background: var(--panel); width: 100%; max-width: 320px; }
+  .kb-import-form .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .kb-import-form .mode { max-width: none; padding: 10px 12px; }
+  .kb-import-form .mode input { margin-top: 3px; }
+  .kb-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
+  .kb-actions .btn { min-width: 170px; }
+  @media (max-width: 640px) {
+    .kb-import-form .modes { grid-template-columns: 1fr; }
+    .kb-actions .btn { flex: 1; min-width: 0; }
+  }
   .result { margin-top: 14px; font-size: 13px; display: grid; gap: 6px; }
   .kb-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .kb-tools .search { max-width: 320px; }
@@ -530,15 +543,20 @@
         <div class="drop" id="kbDrop"><strong>Tarik file ke sini</strong> atau klik untuk memilih<br><small>Bisa banyak file sekaligus</small></div>
         <input type="file" id="kbFiles" multiple accept=".txt,.json,.jpg,.jpeg,.png,.webp" hidden>
         <div class="file-groups" id="kbGroups"></div>
-        <div class="form-row">
-          <label>Nama owner di chat <input type="text" id="kbOwner" value="SaViOr Konveksi"></label>
-          <div class="modes" id="kbModes">
-            <div class="mode on" data-mode="append"><input type="radio" name="kbmode" checked><div>Tambah ke knowledge<small>Data lama tetap, entri dengan id sama diperbarui.</small></div></div>
-            <div class="mode danger" data-mode="replace"><input type="radio" name="kbmode"><div>Ganti semua knowledge<small>Hapus SEMUA knowledge lama setelah data baru berhasil diproses.</small></div></div>
+        <div class="kb-import-form">
+          <label class="kb-field">Nama owner di chat <input type="text" id="kbOwner" value="SaViOr Konveksi"></label>
+          <div class="kb-field">
+            <span>Mode impor</span>
+            <div class="modes" id="kbModes">
+              <div class="mode on" data-mode="append"><input type="radio" name="kbmode" checked><div>Tambah ke knowledge<small>Data lama tetap, entri dengan id sama diperbarui.</small></div></div>
+              <div class="mode danger" data-mode="replace"><input type="radio" name="kbmode"><div>Ganti semua knowledge<small>Hapus SEMUA knowledge lama setelah data baru berhasil diproses.</small></div></div>
+            </div>
           </div>
-          <label id="kbConfirmWrap" hidden>Ketik HAPUS untuk konfirmasi <input type="text" id="kbConfirm" autocomplete="off"></label>
-          <button class="btn ghost" id="kbPreview">1. Pratinjau</button>
-          <button class="btn" id="kbImport" disabled>2. Simpan ke knowledge</button>
+          <label class="kb-field" id="kbConfirmWrap" hidden>Ketik HAPUS untuk konfirmasi <input type="text" id="kbConfirm" autocomplete="off"></label>
+          <div class="kb-actions">
+            <button class="btn ghost" id="kbPreview">1. Pratinjau</button>
+            <button class="btn" id="kbImport" disabled>2. Simpan ke knowledge</button>
+          </div>
         </div>
         <div class="result" id="kbResult"></div>
         <div id="kbPreviewBox"></div>
