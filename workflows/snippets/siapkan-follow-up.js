@@ -5,8 +5,8 @@
 //
 // Mode kirim (aturan WhatsApp Cloud API):
 // - text     : pelanggan chat dalam 24 jam terakhir -> pesan biasa boleh dikirim.
-// - template : lewat 24 jam -> hanya pesan template yang disetujui Meta. Nama template di env
-//              WA_FOLLOWUP_TEMPLATE; isi template punya satu variabel {{1}} = pesan dari AI,
+// - template : lewat 24 jam -> hanya pesan template yang disetujui Meta. Nama template dari
+//              menu Pengaturan dashboard (atau env WA_FOLLOWUP_TEMPLATE); isi template punya satu variabel {{1}} = pesan dari AI,
 //              mis. "Halo kak, {{1}}" (lihat docs/FOLLOW-UP.md).
 // - none     : lewat 24 jam dan template belum diisi -> tidak dikirim; draf pesan disimpan di
 //              dashboard supaya owner bisa kirim manual.
@@ -14,7 +14,11 @@
 const getEnv = (key, fallback = '') => {
   try { const v = $env[key]; return v === undefined || v === null || String(v).trim() === '' ? fallback : String(v).trim(); } catch (e) { return fallback; }
 };
-const template = getEnv('WA_FOLLOWUP_TEMPLATE');
+// Nama template dari menu Pengaturan dashboard (lewat node "Siapkan Parameter"), atau env
+let param = {};
+try { param = $('Siapkan Parameter').first().json || {}; } catch (e) { param = {}; }
+const template = String(param.template || getEnv('WA_FOLLOWUP_TEMPLATE')).trim();
+const templateLang = String(param.template_lang || getEnv('WA_FOLLOWUP_TEMPLATE_LANG', 'id')).trim();
 const tz = getEnv('GENERIC_TIMEZONE', 'Asia/Jakarta');
 const jam = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: tz }).format(new Date())) % 24;
 const waktu = jam < 11 ? 'pagi' : jam < 15 ? 'siang' : jam < 18 ? 'sore' : 'malam';
@@ -63,6 +67,7 @@ return leads.map((lead) => {
     customer_name: nama,
     mode,
     template,
+    template_lang: templateLang,
     requestBody: {
       temperature: 0.8,
       max_tokens: 1500,

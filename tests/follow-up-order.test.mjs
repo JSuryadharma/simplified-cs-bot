@@ -79,7 +79,15 @@ test('balasan bot dicatat hanya untuk AUTO_REPLY', () => {
 });
 
 // ---------- workflow follow-up-order ----------
-const param = (input, env = {}) => run(snippet.param, ['$input', '$env'], [{ first: () => ({ json: input }) }, env])[0].json;
+// trigger: {} = jadwal, { headers, body } = webhook dashboard; db = pengaturan dari menu Pengaturan (bot.settings)
+const param = (trigger, env = {}, db = {}) => run(snippet.param, ['$', '$input', '$env'], [
+  (name) => {
+    if (name !== 'Webhook Follow Up Sekarang' || !(trigger.headers || trigger.body)) throw new Error(`node ${name} belum dijalankan`);
+    return { first: () => ({ json: trigger }) };
+  },
+  { first: () => ({ json: { key: 'followup', value: db } }) },
+  env,
+])[0].json;
 const jamJakarta = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Jakarta' }).format(new Date())) % 24;
 const semuaJam = { FOLLOWUP_HOURS: '0-24' };
 
@@ -94,8 +102,11 @@ test('isi node workflow follow up sama dengan snippet', () => {
 
 test('wiring workflow follow up', () => {
   assert.equal(fu.id, 'follow-up-order');
-  assert.deepEqual(targets(fu, 'Jadwal Follow Up'), ['Siapkan Parameter']);
-  assert.deepEqual(targets(fu, 'Webhook Follow Up Sekarang'), ['Siapkan Parameter']);
+  assert.deepEqual(targets(fu, 'Jadwal Follow Up'), ['DB Pengaturan Follow Up']);
+  assert.deepEqual(targets(fu, 'Webhook Follow Up Sekarang'), ['DB Pengaturan Follow Up']);
+  assert.deepEqual(targets(fu, 'DB Pengaturan Follow Up'), ['Siapkan Parameter']);
+  assert.match(node(fu, 'DB Pengaturan Follow Up').parameters.url, /\/rpc\/get_settings/);
+  assert.equal(node(fu, 'DB Pengaturan Follow Up').onError, 'continueRegularOutput');
   assert.deepEqual(targets(fu, 'Boleh Jalan?', 0), ['DB Lead Jatuh Tempo']);
   assert.deepEqual(targets(fu, 'Boleh Jalan?', 1), ['Lewati']);
   assert.deepEqual(targets(fu, 'DB Lead Jatuh Tempo'), ['Siapkan Prompt Follow Up']);
@@ -134,6 +145,40 @@ test('parameter jadwal: default 3 hari, maks 1, bisa diubah lewat env', () => {
   assert.equal(param({}, { ...semuaJam, FOLLOWUP_ENABLED: 'false' }).run, false);
 });
 
+test('parameter: pengaturan dashboard menang atas env, kosong = env', () => {
+  const env = { FOLLOWUP_HOURS: '0-24', FOLLOWUP_AFTER_DAYS: '3', FOLLOWUP_MAX: '1', WA_FOLLOWUP_TEMPLATE: 'dari_env' };
+  const r = param({}, env, { after_days: 5, max: 2, template: 'follow_up_order', template_lang: 'en', batch: 7 });
+  assert.equal(r.p_days, 5);
+  assert.equal(r.p_max, 2);
+  assert.equal(r.p_limit, 7);
+  assert.equal(r.template, 'follow_up_order');
+  assert.equal(r.template_lang, 'en');
+  const kosong = param({}, env, { after_days: '', template: '' });
+  assert.equal(kosong.p_days, 3);
+  assert.equal(kosong.template, 'dari_env');
+  assert.equal(kosong.template_lang, 'id');
+  assert.equal(param({}, env, { enabled: false }).run, false);
+  const gagalDb = run(snippet.param, ['$', '$input', '$env'], [() => { throw new Error('x'); }, { first: () => ({ json: { message: 'error' } }) }, env])[0].json;
+  assert.equal(gagalDb.p_days, 3, 'DB gagal dibaca -> env');
+});
+
+test('parameter: jam kirim dari pengaturan dashboard', () => {
+  const luar = { hours_start: (jamJakarta + 1) % 24, hours_end: (jamJakarta + 2) % 24 };
+  assert.equal(param({}, { FOLLOWUP_HOURS: '0-24' }, luar).run, false);
+  assert.equal(param({}, { FOLLOWUP_HOURS: `${(jamJakarta + 1) % 24}-${(jamJakarta + 2) % 24}` }, { hours_start: 0, hours_end: 24 }).run, true);
+});
+
+test('prompt: template dan bahasa dari Siapkan Parameter', () => {
+  const items = [LEAD].map((json) => ({ json }));
+  const out = run(snippet.prompt, ['$', '$input', '$env'], [
+    (name) => ({ first: () => ({ json: name === 'Siapkan Parameter' ? { template: 'follow_up_order', template_lang: 'id' } : {} }) }),
+    { all: () => items }, {},
+  ]).map((i) => i.json)[0];
+  assert.equal(out.mode, 'template');
+  assert.equal(out.template, 'follow_up_order');
+  assert.equal(out.template_lang, 'id');
+});
+
 test('parameter jadwal: di luar jam kirim tidak jalan', () => {
   const luar = `${(jamJakarta + 1) % 24}-${(jamJakarta + 2) % 24}`;
   const r = param({}, { FOLLOWUP_HOURS: luar });
@@ -160,7 +205,7 @@ const LEAD = {
   last_bot_text: 'Kalau boleh tau kakak mau order jenis apa?', followup_count: 0, within_24h: false,
   last_activity_at: new Date(Date.now() - 4 * 86400000).toISOString(),
 };
-const prompt = (items, env = {}) => run(snippet.prompt, ['$input', '$env'], [{ all: () => items.map((json) => ({ json })) }, env]).map((i) => i.json);
+const prompt = (items, env = {}) => run(snippet.prompt, ['$', '$input', '$env'], [() => { throw new Error('belum dijalankan'); }, { all: () => items.map((json) => ({ json })) }, env]).map((i) => i.json);
 
 test('prompt: satu item per lead, dari array PostgREST atau item terpisah', () => {
   assert.equal(prompt([[LEAD, { ...LEAD, lead_id: 'b' }]]).length, 2);
@@ -234,7 +279,7 @@ test('rapikan: lewat 24 jam tanpa template -> tidak dikirim, draf + alasan disim
   assert.equal(r.p_sent, false);
   assert.equal(r.p_text, 'Kak, masih jadi order kaosnya?');
   assert.match(r.p_error, /24 jam/);
-  assert.match(r.p_error, /WA_FOLLOWUP_TEMPLATE/);
+  assert.match(r.p_error, /menu Pengaturan/);
 });
 
 test('rapikan: AI gagal / terpotong -> tidak dikirim', () => {

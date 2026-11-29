@@ -65,6 +65,14 @@ CREATE TABLE IF NOT EXISTS bot.tickets (
 CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_active_per_customer
   ON bot.tickets (customer_phone) WHERE status IN ('waiting_owner', 'owner_replied');
 
+-- Pengaturan yang bisa diubah dari dashboard (menu Pengaturan). Satu baris per kelompok,
+-- mis. key 'followup'. Nilai yang kosong memakai default dari .env.
+CREATE TABLE IF NOT EXISTS bot.settings (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Pelanggan yang menyatakan mau order (lead). Dipakai untuk mendeteksi chat order yang belum
 -- di-follow up (dashboard tab "Follow up") dan oleh workflow cron follow-up-order.
 -- Satu lead aktif (open / followed_up) per pelanggan. Lead dianggap "converted" otomatis bila
@@ -767,6 +775,35 @@ BEGIN
     RAISE EXCEPTION 'lead_not_found';
   END IF;
   RETURN bot.lead_json(v_lead);
+END
+$$;
+
+-- Pengaturan dashboard: baca / simpan satu kelompok (nilai mentah; default .env digabung oleh pemakai).
+CREATE OR REPLACE FUNCTION bot_api.get_settings(p_key text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+  SELECT coalesce((SELECT jsonb_build_object('key', s.key, 'value', s.value, 'updated_at', s.updated_at)
+                   FROM bot.settings s WHERE s.key = p_key),
+                  jsonb_build_object('key', p_key, 'value', '{}'::jsonb, 'updated_at', NULL))
+$$;
+
+CREATE OR REPLACE FUNCTION bot_api.dashboard_save_settings(p_key text, p_value jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+BEGIN
+  IF coalesce(p_key, '') !~ '^[a-z_]{1,40}$' OR jsonb_typeof(p_value) <> 'object' THEN
+    RAISE EXCEPTION 'invalid_settings';
+  END IF;
+  INSERT INTO bot.settings(key, value, updated_at) VALUES (p_key, p_value, now())
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+  RETURN bot_api.get_settings(p_key);
 END
 $$;
 

@@ -40,10 +40,10 @@ if (pesan) pesan = pesan.charAt(0).toUpperCase() + pesan.slice(1);
 const llmError = res.error ? String(res.error.message || res.error.code || JSON.stringify(res.error)).slice(0, 200) : '';
 let error = '';
 if (!pesan) error = 'AI gagal menulis pesan follow up' + (llmError ? ': ' + llmError : '') + '. Akan dicoba lagi di jadwal berikutnya setelah jeda follow up.';
-else if (prep.mode === 'none') error = 'Sudah lewat 24 jam sejak chat terakhir pelanggan, jadi WhatsApp hanya mengizinkan pesan template. Isi WA_FOLLOWUP_TEMPLATE (lihat docs/FOLLOW-UP.md) atau kirim draf ini manual.';
+else if (prep.mode === 'none') error = 'Sudah lewat 24 jam sejak chat terakhir pelanggan, jadi WhatsApp hanya mengizinkan pesan template. Isi nama template di menu Pengaturan dashboard (lihat docs/FOLLOW-UP.md) atau kirim draf ini manual.';
 else if (!prep.customer_phone) error = 'Nomor pelanggan kosong';
 
-const lang = getEnv('WA_FOLLOWUP_TEMPLATE_LANG', 'id');
+const lang = String(prep.template_lang || getEnv('WA_FOLLOWUP_TEMPLATE_LANG', 'id'));
 const whatsapp_payload = prep.mode === 'template'
   ? { messaging_product: 'whatsapp', recipient_type: 'individual', to: prep.customer_phone, type: 'template',
       template: { name: prep.template, language: { code: lang }, components: [{ type: 'body', parameters: [{ type: 'text', text: pesan }] }] } }
