@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFile, readdir, writeFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
+import { resolveReplyImage, ReplyImageError, REPLY_DIR, REPLY_FILE } from './reply-image.mjs';
 import { KB_CATEGORIES, KB_CATEGORY_LABELS, buildEdit, applyEditToDataset, formatDataset } from './knowledge-edit.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -479,17 +480,27 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/tickets\/[^/]+\/reply$/.test(path)) {
       const ticketId = path.split('/')[3];
-      const body = await readBody(req);
+      // Upload gambar (maks 5 MB) dikirim sebagai base64, jadi batas body dinaikkan.
+      const body = await readBody(req, 8 * 1024 * 1024);
       const reply = String(body.reply || '').trim();
-      if (!reply) return json(res, 400, { error: 'reply_required' });
+      const hasImage = Boolean(body.image && (body.image.path || body.image.upload));
+      if (!reply && !hasImage) return json(res, 400, { error: 'reply_required', message: 'Tulis jawaban atau lampirkan gambar.' });
 
       const tickets = await callRpc('dashboard_tickets', {});
       const ticket = tickets.find((t) => t.ticket_id === ticketId);
       if (!ticket) return json(res, 404, { error: 'ticket_not_found' });
 
-      // n8n mengirim jawaban, lalu menutup tiket dan menyimpan Q&A hanya bila WhatsApp
-      // menerima pesan. Bila gagal (502), tiket tetap terbuka dan bisa dikirim lagi.
-      const result = await ownerCommand({ action: 'reply', ticket_code: ticket.code, text: reply });
+      let imagePath = '';
+      try {
+        imagePath = await resolveReplyImage(body.image, { storageDir: STORAGE_DIR, ticketCode: ticket.code });
+      } catch (err) {
+        if (err instanceof ReplyImageError) return json(res, 400, { error: 'invalid_image', message: err.message });
+        throw err;
+      }
+
+      // n8n mengirim jawaban (gambar dulu bila ada), lalu menutup tiket dan menyimpan Q&A hanya
+      // bila WhatsApp menerima pesan. Bila gagal (502), tiket tetap terbuka dan bisa dikirim lagi.
+      const result = await ownerCommand({ action: 'reply', ticket_code: ticket.code, text: reply, ...(imagePath ? { image_path: imagePath } : {}) });
       return json(res, result.status, result.data);
     }
 
@@ -543,6 +554,19 @@ const server = http.createServer(async (req, res) => {
         const file = await readFile(join(STORAGE_DIR, name));
         const type = /\.png$/i.test(name) ? 'image/png' : /\.webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
         res.writeHead(200, { 'content-type': type, 'content-length': file.length, 'cache-control': 'max-age=3600' });
+        return res.end(file);
+      } catch {
+        return json(res, 404, { error: 'not_found' });
+      }
+    }
+
+    // Gambar yang diunggah owner untuk balasan tiket (storage/owner-replies/).
+    if (req.method === 'GET' && path.startsWith('/api/reply-image/')) {
+      const name = basename(decodeURIComponent(path.slice('/api/reply-image/'.length)));
+      if (!STORAGE_DIR || !REPLY_FILE.test(name)) return json(res, 404, { error: 'not_found' });
+      try {
+        const file = await readFile(join(STORAGE_DIR, REPLY_DIR, name));
+        res.writeHead(200, { 'content-type': /\.png$/i.test(name) ? 'image/png' : 'image/jpeg', 'content-length': file.length, 'cache-control': 'max-age=3600' });
         return res.end(file);
       } catch {
         return json(res, 404, { error: 'not_found' });
