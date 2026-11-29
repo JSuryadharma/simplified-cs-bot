@@ -43,7 +43,8 @@ x-n8n-env: &n8n-env
   # Aset gambar upload disimpan di ~/.n8n/storage; n8n 2.x memblokir folder .n8n secara default
   N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: "false"
   N8N_RESTRICT_FILE_ACCESS_TO: /home/node/.n8n/storage
-  N8N_SSRF_ALLOWED_HOSTNAMES: qdrant,db-api,mock-whatsapp,host.docker.internal,openrouter.ai
+  # n8n: owner membalas tiket dari WhatsApp lewat endpoint owner/command milik n8n sendiri
+  N8N_SSRF_ALLOWED_HOSTNAMES: qdrant,db-api,mock-whatsapp,host.docker.internal,openrouter.ai,n8n
   # Dibaca workflow lewat $env.*
   DB_API_URL: http://db-api:3000
   QDRANT_URL: http://qdrant:6333

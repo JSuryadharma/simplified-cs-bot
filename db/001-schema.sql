@@ -481,6 +481,31 @@ BEGIN
 END
 $$;
 
+-- Tombol "Selesaikan" di dashboard: tutup tiket terbuka tanpa mengirim chat ke pelanggan.
+-- Setelah ditutup, pesan pelanggan berikutnya kembali dijawab bot seperti biasa.
+CREATE OR REPLACE FUNCTION bot_api.dashboard_close_ticket(p_ticket_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_ticket bot.tickets%ROWTYPE;
+BEGIN
+  UPDATE bot.tickets
+  SET status = 'resolved', resolved_at = now()
+  WHERE id = p_ticket_id AND status IN ('waiting_owner', 'owner_replied')
+  RETURNING * INTO v_ticket;
+  IF v_ticket.id IS NULL THEN
+    IF EXISTS (SELECT 1 FROM bot.tickets WHERE id = p_ticket_id) THEN
+      RETURN jsonb_build_object('closed', false, 'reason', 'already_closed', 'ticket_id', p_ticket_id);
+    END IF;
+    RAISE EXCEPTION 'ticket_not_found';
+  END IF;
+  RETURN jsonb_build_object('closed', true, 'ticket_id', v_ticket.id, 'ticket_code', v_ticket.code, 'resolved_at', v_ticket.resolved_at);
+END
+$$;
+
 CREATE OR REPLACE FUNCTION bot_api.dashboard_orders_range(p_from timestamptz, p_to timestamptz)
 RETURNS jsonb
 LANGUAGE sql
