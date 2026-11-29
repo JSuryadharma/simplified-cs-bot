@@ -179,6 +179,18 @@
   .composer .bar { display: flex; gap: 8px; align-items: flex-end; }
   .composer textarea { min-height: 44px; max-height: 180px; }
   .composer .hint { color: var(--muted); font-size: 12px; }
+  .composer .bar .btn { white-space: nowrap; flex: none; }
+  /* Lampiran gambar balasan tiket */
+  .attach { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 12.5px; }
+  .attach img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; }
+  .attach .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker { border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 220px; overflow-y: auto; background: var(--panel); }
+  .picker .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+  .picker button.pick { border: 2px solid transparent; padding: 0; border-radius: 6px; background: none; cursor: pointer; text-align: left; font-size: 11px; color: var(--muted); }
+  .picker button.pick:hover { border-color: var(--accent); }
+  .picker button.pick img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; display: block; }
+  .picker button.pick span { display: block; padding: 2px 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bubble img.att { display: block; max-width: 240px; max-height: 240px; border-radius: 6px; margin: 2px 0 4px; }
   .alert { border-radius: 8px; padding: 8px 12px; font-size: 13px; }
   .alert.err { background: var(--red-soft); color: var(--red); }
   .alert.ok { background: var(--green-soft); color: var(--green); }
@@ -481,7 +493,7 @@ const fmt = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
 const fmtRp = (v) => 'Rp ' + fmt.format(Number(v || 0));
 const STATUS = { waiting_owner: 'Menunggu owner', owner_replied: 'Belum terkirim', resolved: 'Selesai', cancelled: 'Dibatalkan' };
 
-const state = { tickets: [], selected: null, filter: 'open', query: '', health: null, ordersLoaded: false, recs: {} };
+const state = { tickets: [], selected: null, filter: 'open', query: '', health: null, ordersLoaded: false, recs: {}, attach: {} };
 let chartMonth = null;
 let chartCompare = null;
 
@@ -612,20 +624,30 @@ function renderDetail(t, opts = {}) {
     customerMessages(t.question).map((m, i, all) =>
       '<div class="bubble in' + (i ? ' cont' : '') + '">' + (i ? '' : '<div class="label">' + esc(t.customer_name) + '</div>') + esc(m) +
       (i === all.length - 1 ? '<div class="stamp">' + esc(fmtDate(t.created_at)) + '</div>' : '') + '</div>').join('');
+  const ownerAns = parseOwnerAnswer(t.owner_answer);
   if (t.owner_answer) {
-    chat += '<div class="bubble out"><div class="label">Owner</div>' + esc(t.owner_answer) + '<div class="stamp">' + esc(fmtDate(t.owner_replied_at)) + (t.status === 'resolved' ? ' ✓' : '') + '</div></div>';
+    chat += '<div class="bubble out"><div class="label">Owner</div>' +
+      (ownerAns.image ? '<img class="att" loading="lazy" src="' + esc(storageImageUrl(ownerAns.image)) + '" alt="Gambar dari owner">' : '') +
+      esc(ownerAns.text) + '<div class="stamp">' + esc(fmtDate(t.owner_replied_at)) + (t.status === 'resolved' ? ' ✓' : '') + '</div></div>';
     if (t.status === 'owner_replied') chat += '<div class="sys" style="color:var(--red)">Jawaban belum terkirim ke pelanggan. Kirim ulang di bawah.</div>';
     if (t.status === 'resolved') chat += '<div class="sys">Selesai ' + esc(fmtDate(t.resolved_at)) + '</div>';
   }
 
+  // Jawaban yang gagal terkirim: pulihkan gambar lampirannya juga.
+  if (open && t.status === 'owner_replied' && ownerAns.image && !(t.ticket_id in state.attach)) {
+    state.attach[t.ticket_id] = { path: ownerAns.image, url: storageImageUrl(ownerAns.image), label: ownerAns.image.split('/').pop() };
+  }
   let composer;
   if (open) {
     composer =
       (notConfigured ? '<div class="alert warn">Endpoint perintah owner di n8n belum diatur (N8N_OWNER_WEBHOOK_URL + DASHBOARD_SEND_SECRET). Balasan belum bisa dikirim.</div>' : '') +
       '<div id="sendResult"></div>' +
-      '<div class="bar"><textarea id="replyBox" placeholder="Tulis jawaban untuk ' + esc(t.customer_name) + '…">' + esc(draft || (t.status === 'owner_replied' ? t.owner_answer || '' : '')) + '</textarea>' +
+      '<div id="attachBox"></div><div id="pickerBox"></div>' +
+      '<div class="bar"><textarea id="replyBox" placeholder="Tulis jawaban untuk ' + esc(t.customer_name) + '…">' + esc(draft || (t.status === 'owner_replied' ? ownerAns.text : '')) + '</textarea>' +
+      '<button class="btn ghost" id="attachBtn" title="Lampirkan gambar dari knowledge atau upload file">+ Gambar</button>' +
       '<button class="btn" id="sendBtn">Kirim</button></div>' +
-      '<div class="hint">Dikirim ke ' + esc(t.customer_phone) + ' lewat WhatsApp. Tiket ditandai selesai hanya jika pesan diterima WhatsApp. Ctrl/⌘ + Enter untuk kirim.</div>';
+      '<input type="file" id="attachFile" accept="image/jpeg,image/png" hidden>' +
+      '<div class="hint">Dikirim ke ' + esc(t.customer_phone) + ' lewat WhatsApp. Gambar (JPG/PNG, maks 5 MB) dikirim dengan teks sebagai keterangan. Tiket ditandai selesai hanya jika pesan diterima WhatsApp. Ctrl/⌘ + Enter untuk kirim.</div>';
   } else if (t.owner_answer) {
     composer = '<div id="sendResult"></div><div class="bar"><div class="hint" style="flex:1">Tiket selesai. Jika pelanggan tidak menerima jawaban, kirim ulang.</div>' +
       '<button class="btn ghost" id="resendBtn">Kirim ulang jawaban</button></div>';
@@ -665,6 +687,16 @@ function renderDetail(t, opts = {}) {
   if (sendBtn) {
     sendBtn.addEventListener('click', () => sendReply(t));
     $('#replyBox').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sendReply(t); });
+    $('#attachBtn').addEventListener('click', () => togglePicker(t));
+    $('#attachFile').addEventListener('change', (e) => attachUpload(t, e.target.files[0]));
+    $('#attachBox').addEventListener('click', (e) => { if (e.target.closest('[data-unattach]')) { state.attach[t.ticket_id] = null; renderAttach(t); } });
+    $('#pickerBox').addEventListener('click', (e) => {
+      if (e.target.closest('[data-upload]')) return $('#attachFile').click();
+      if (e.target.closest('[data-close]')) return togglePicker(t, false);
+      const pick = e.target.closest('[data-pick]');
+      if (pick) { attachStored(t, pick.dataset.pick); togglePicker(t, false); }
+    });
+    renderAttach(t);
   }
   const resendBtn = $('#resendBtn');
   if (resendBtn) resendBtn.addEventListener('click', () => resend(t));
@@ -674,10 +706,17 @@ function renderDetail(t, opts = {}) {
       const hit = (state.recs[t.ticket_id]?.results || [])[Number(send.dataset.send)];
       const box = $('#replyBox');
       if (!hit || !box || !$('#sendBtn')) return;
-      if (!confirm('Kirim jawaban knowledge ini ke ' + t.customer_phone + ' lewat WhatsApp?\n\n' + hit.answer)) return;
+      const att = state.attach[t.ticket_id];
+      if (!confirm('Kirim jawaban knowledge ini ke ' + t.customer_phone + ' lewat WhatsApp?' + (att ? '\n(beserta gambar ' + att.label + ')' : '') + '\n\n' + hit.answer)) return;
       box.value = hit.answer;
       send.disabled = true;
       sendReply(t).finally(() => { send.disabled = false; });
+      return;
+    }
+    const attachRec = e.target.closest('[data-attach]');
+    if (attachRec) {
+      const hit = (state.recs[t.ticket_id]?.results || [])[Number(attachRec.dataset.attach)];
+      if (hit && $('#sendBtn')) attachStored(t, hit.file, hit.caption);
       return;
     }
     const use = e.target.closest('[data-use]');
@@ -708,6 +747,68 @@ function customerMessages(text) {
   return parts.length ? parts : [''];
 }
 
+// Jawaban owner yang membawa gambar diawali baris "[Gambar: <path di storage n8n>]".
+function parseOwnerAnswer(answer) {
+  const raw = String(answer || '');
+  const m = raw.match(/^\[Gambar: ([^\]\n]+)\]\n?/);
+  return m ? { image: m[1].trim(), text: raw.slice(m[0].length).trim() } : { image: '', text: raw.trim() };
+}
+function storageImageUrl(path) {
+  return path.startsWith('owner-replies/') ? 'api/reply-image/' + encodeURIComponent(path.slice(14)) : 'api/knowledge/image/' + encodeURIComponent(path);
+}
+// WhatsApp hanya menerima JPG/PNG untuk pesan gambar.
+const canSendImage = (file) => /\.(jpe?g|png)$/i.test(file || '');
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function renderAttach(t) {
+  const el = $('#attachBox');
+  if (!el) return;
+  const a = state.attach[t.ticket_id];
+  el.innerHTML = a ? '<div class="attach"><img src="' + esc(a.url) + '" alt=""><div class="name">Gambar: ' + esc(a.label) + '</div>' +
+    '<button class="btn ghost sm" data-unattach="1">Hapus</button></div>' : '';
+}
+function attachStored(t, file, caption) {
+  if (!canSendImage(file)) return toast('Hanya gambar JPG/PNG yang bisa dikirim lewat WhatsApp.', 'err');
+  state.attach[t.ticket_id] = { path: file, url: storageImageUrl(file), label: caption || file };
+  renderAttach(t);
+  toast('Gambar dilampirkan. Tambah teks bila perlu, lalu tekan Kirim.', 'ok');
+}
+function attachUpload(t, file) {
+  $('#attachFile').value = '';
+  if (!file) return;
+  if (!/^image\/(jpeg|png)$/.test(file.type)) return toast('Pilih gambar JPG atau PNG.', 'err');
+  if (file.size > MAX_IMAGE_BYTES) return toast('Gambar maksimal 5 MB.', 'err');
+  const reader = new FileReader();
+  reader.onload = () => {
+    state.attach[t.ticket_id] = { upload: { name: file.name, data: reader.result }, url: reader.result, label: file.name };
+    togglePicker(t, false);
+    renderAttach(t);
+  };
+  reader.onerror = () => toast('Gagal membaca file.', 'err');
+  reader.readAsDataURL(file);
+}
+async function togglePicker(t, show) {
+  const el = $('#pickerBox');
+  if (!el) return;
+  if (show === undefined) show = !el.innerHTML;
+  if (!show) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="picker"><div class="btn-row" style="margin-bottom:8px"><button class="btn sm" data-upload="1">Upload dari perangkat</button>' +
+    '<button class="btn ghost sm" data-close="1">Tutup</button></div><div class="muted" id="pickerGrid">Memuat aset gambar knowledge…</div></div>';
+  try {
+    if (!kb.loaded) await loadKnowledge();
+    const assets = (kb.data?.assets || []).filter((a) => canSendImage(a.file));
+    const grid = $('#pickerGrid');
+    if (!grid) return;
+    grid.className = 'grid';
+    grid.innerHTML = assets.length ? assets.map((a) => '<button class="pick" data-pick="' + esc(a.file) + '" title="' + esc(a.caption || a.file) + '">' +
+      '<img loading="lazy" src="api/knowledge/image/' + encodeURIComponent(a.file) + '" alt=""><span>' + esc(a.caption || a.asset_id || a.file) + '</span></button>').join('')
+      : '<div class="muted">Belum ada aset gambar JPG/PNG di knowledge. Upload dari perangkat.</div>';
+  } catch (err) {
+    const grid = $('#pickerGrid');
+    if (grid) grid.textContent = err.message;
+  }
+}
+
 // 5 knowledge terdekat dari Qdrant untuk pesan pelanggan di tiket ini (disimpan per tiket
 // supaya refresh otomatis tidak memanggil embedding lagi kecuali pesan berubah).
 async function loadRecs(t) {
@@ -731,7 +832,7 @@ async function loadRecs(t) {
       (h.type === 'image_asset' ? '<img loading="lazy" src="api/knowledge/image/' + encodeURIComponent(h.file) + '" alt="">' : '<div class="a">' + esc(h.answer) + '</div>') +
       '<div class="meta">' + esc(KB_TYPE[h.type] || h.type) + (h.category ? ' · ' + esc(h.category.replace(/_/g, ' ')) : '') +
         (h.used ? '' : ' · di bawah ambang bot') + (h.type !== 'image_asset' && !h.auto_reply ? ' · hanya untuk owner' : '') + '</div>' +
-      (h.type === 'image_asset' ? '' : '<div class="btn-row">' + ($('#sendBtn') ? '<button class="btn sm send" data-send="' + i + '">Kirim</button>' : '') + ($('#replyBox') ? '<button class="btn sm" data-use="' + i + '" title="Salin ke kotak balasan untuk diedit dulu">Pakai</button>' : '') +
+      (h.type === 'image_asset' ? (canSendImage(h.file) && $('#sendBtn') ? '<div class="btn-row"><button class="btn sm send" data-attach="' + i + '" title="Lampirkan ke balasan, lalu tekan Kirim">Lampirkan</button></div>' : '') : '<div class="btn-row">' + ($('#sendBtn') ? '<button class="btn sm send" data-send="' + i + '">Kirim</button>' : '') + ($('#replyBox') ? '<button class="btn sm" data-use="' + i + '" title="Salin ke kotak balasan untuk diedit dulu">Pakai</button>' : '') +
         '<button class="btn sm" data-edit="' + esc(h.point_id) + '">Edit</button></div>') +
     '</div>').join('');
 }
@@ -765,14 +866,17 @@ async function sendReply(t) {
   const box = $('#replyBox');
   const btn = $('#sendBtn');
   const reply = box.value.trim();
-  if (!reply) return toast('Tulis jawaban terlebih dahulu.', 'err');
+  const att = state.attach[t.ticket_id];
+  if (!reply && !att) return toast('Tulis jawaban atau lampirkan gambar terlebih dahulu.', 'err');
+  const image = att ? (att.upload ? { upload: att.upload } : { path: att.path }) : undefined;
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span>Mengirim';
   showResult('', '');
   try {
-    const r = await post('api/tickets/' + t.ticket_id + '/reply', { reply });
-    toast('Terkirim ke ' + r.customer_phone + '. Tiket #' + r.ticket_code + ' selesai.', 'ok');
+    const r = await post('api/tickets/' + t.ticket_id + '/reply', { reply, image });
+    toast('Terkirim ke ' + r.customer_phone + (att ? ' (dengan gambar)' : '') + '. Tiket #' + r.ticket_code + ' selesai.', 'ok');
     box.value = '';
+    state.attach[t.ticket_id] = null;
     await loadTickets();
   } catch (err) {
     await loadTickets();

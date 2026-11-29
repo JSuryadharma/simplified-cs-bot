@@ -26,7 +26,7 @@ test('eskalasi tetap membuka tiket, lalu berhenti tanpa kirim WhatsApp', () => {
 
 test('semua pengiriman WhatsApp hanya ke pelanggan lewat nomor bisnis', () => {
   const senders = workflow.nodes.filter((n) => n.type === 'n8n-nodes-base.whatsApp');
-  assert.deepEqual(senders.map((n) => n.name).sort(), ['Kirim Aset Gambar', 'Kirim Balasan Otomatis', 'Teruskan Jawaban Owner']);
+  assert.deepEqual(senders.map((n) => n.name).sort(), ['Kirim Aset Gambar', 'Kirim Balasan Otomatis', 'Kirim Gambar Owner', 'Teruskan Jawaban Owner']);
   for (const n of senders) {
     assert.match(String(n.parameters.recipientPhoneNumber), /customer_phone/, `${n.name} mengirim ke pelanggan`);
     assert.equal(String(n.parameters.phoneNumberId).replace(/^=/, ''), '1206698449192012');
