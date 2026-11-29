@@ -446,23 +446,23 @@
     <div class="settings-wrap">
       <form class="card" id="followupForm">
         <h2>Follow up order</h2>
-        <div class="hint">Pelanggan yang bilang mau order lalu chatnya terhenti dikirimi follow up yang ditulis AI. Kolom yang dikosongkan memakai nilai default dari server (.env).</div>
+        <div class="hint">Pelanggan yang bilang mau order lalu chatnya terhenti dikirimi follow up yang ditulis AI. Kolom berisi nilai yang sedang berlaku; semua angka bilangan bulat.</div>
         <div class="form-grid">
           <label for="fuEnabled">Follow up otomatis</label>
           <div class="field"><input type="checkbox" id="fuEnabled"> <span class="muted">Aktif (tombol "Follow up sekarang" tetap bisa dipakai walau mati)</span></div>
           <label for="fuDays">Follow up setelah</label>
-          <div class="field"><input type="number" id="fuDays" min="0.01" max="60" step="any"> <span>hari tanpa aktivitas</span> <span class="muted" data-default="after_days"></span></div>
+          <div class="field"><input type="number" id="fuDays" min="1" max="60" step="1" inputmode="numeric" required data-int> <span>hari tanpa aktivitas</span> <span class="muted" data-default="after_days"></span></div>
           <label for="fuMax">Maksimal follow up</label>
-          <div class="field"><input type="number" id="fuMax" min="0" max="10" step="1"> <span>kali per pelanggan</span> <span class="muted" data-default="max"></span></div>
+          <div class="field"><input type="number" id="fuMax" min="0" max="10" step="1" inputmode="numeric" required data-int> <span>kali per pelanggan</span> <span class="muted" data-default="max"></span></div>
           <label for="fuStart">Jam kirim</label>
-          <div class="field"><input type="number" id="fuStart" min="0" max="23" step="1"> <span>sampai</span> <input type="number" id="fuEnd" min="1" max="24" step="1"> <span class="muted" data-default="hours"></span></div>
+          <div class="field"><input type="number" id="fuStart" min="0" max="23" step="1" inputmode="numeric" required data-int> <span>sampai</span> <input type="number" id="fuEnd" min="1" max="24" step="1" inputmode="numeric" required data-int> <span class="muted" data-default="hours"></span></div>
           <label for="fuTemplate">Nama template WhatsApp</label>
           <div class="field"><input type="text" id="fuTemplate" placeholder="mis. follow_up_order" autocomplete="off"> <span class="muted" data-default="template"></span></div>
           <label for="fuLang">Bahasa template</label>
           <div class="field"><input type="text" id="fuLang" placeholder="id" style="width:90px" autocomplete="off"> <span class="muted" data-default="template_lang"></span></div>
         </div>
         <div class="note-box" style="margin-top:14px">WhatsApp hanya mengizinkan pesan biasa dalam 24 jam sejak chat terakhir pelanggan. Follow up setelah itu harus memakai template yang sudah disetujui Meta, dengan body yang berisi satu variabel, mis. <b>Halo kak, {{1}}</b>. Pesan dari AI masuk ke {{1}}. Tanpa template, pesan tidak dikirim dan drafnya muncul di tab Follow up.</div>
-        <div class="btn-row" style="margin-top:14px"><button class="btn" type="submit" id="fuSave">Simpan</button><span class="muted" id="fuSaved" style="font-size:12px;align-self:center"></span></div>
+        <div class="btn-row" style="margin-top:14px"><button class="btn" type="submit" id="fuSave">Simpan</button><button class="btn ghost" type="button" id="fuReset">Kembalikan ke default</button><span class="muted" id="fuSaved" style="font-size:12px;align-self:center"></span></div>
       </form>
     </div>
   </section>
@@ -1616,38 +1616,69 @@ function initLeads() {
 }
 
 /* ---------- Pengaturan ---------- */
-const settingsState = { loaded: false };
+const settingsState = { loaded: false, defaults: null };
+function fillSettings(v) {
+  $('#fuEnabled').checked = Boolean(v.enabled);
+  $('#fuDays').value = v.after_days;
+  $('#fuMax').value = v.max;
+  $('#fuStart').value = v.hours_start;
+  $('#fuEnd').value = v.hours_end;
+  $('#fuTemplate').value = v.template || '';
+  $('#fuLang').value = v.template_lang || 'id';
+}
 async function loadSettings() {
   try {
     const d = await api('api/settings/followup');
-    const st = d.saved || {};
     const df = d.defaults || {};
-    const val = (k) => (st[k] === undefined || st[k] === null ? '' : st[k]);
-    $('#fuEnabled').checked = st.enabled === undefined ? Boolean(df.enabled) : Boolean(st.enabled);
-    $('#fuDays').value = val('after_days');
-    $('#fuMax').value = val('max');
-    $('#fuStart').value = val('hours_start');
-    $('#fuEnd').value = val('hours_end');
-    $('#fuTemplate').value = val('template');
-    $('#fuLang').value = val('template_lang');
-    const def = { after_days: df.after_days, max: df.max, hours: df.hours_start + '-' + df.hours_end, template: df.template || 'belum diisi', template_lang: df.template_lang };
+    settingsState.defaults = df;
+    fillSettings(d.settings || df);
+    const def = { after_days: df.after_days + ' hari', max: df.max + ' kali', hours: df.hours_start + '-' + df.hours_end, template: df.template || 'belum diisi', template_lang: df.template_lang };
     document.querySelectorAll('#followupForm [data-default]').forEach((el) => { el.textContent = 'default: ' + def[el.dataset.default]; });
-    $('#fuSaved').textContent = d.updated_at ? 'Terakhir disimpan ' + fmtDate(d.updated_at) : '';
+    $('#fuSaved').textContent = d.updated_at ? 'Terakhir disimpan ' + fmtDate(d.updated_at) : 'Belum pernah disimpan, memakai default';
     settingsState.loaded = true;
   } catch (err) {
     toast('Gagal memuat pengaturan: ' + err.message, 'err');
   }
 }
+// Kolom angka hanya menerima digit (tanpa koma/titik/e/minus)
+function initSettingsForm() {
+  document.querySelectorAll('#followupForm [data-int]').forEach((el) => {
+    el.addEventListener('keydown', (e) => { if (['.', ',', 'e', 'E', '-', '+'].includes(e.key)) e.preventDefault(); });
+    el.addEventListener('input', () => {
+      const digits = el.value.replace(/\D/g, '');
+      if (digits !== el.value) el.value = digits;
+      el.setCustomValidity('');
+    });
+  });
+  $('#fuReset').addEventListener('click', () => {
+    if (settingsState.defaults) fillSettings(settingsState.defaults);
+    toast('Nilai default diisi. Klik Simpan untuk menyimpan.', 'ok');
+  });
+}
 async function saveSettings(e) {
   e.preventDefault();
+  const ints = {};
+  for (const [id, key] of [['#fuDays', 'after_days'], ['#fuMax', 'max'], ['#fuStart', 'hours_start'], ['#fuEnd', 'hours_end']]) {
+    const el = $(id);
+    const raw = String(el.value).trim();
+    if (!/^\d+$/.test(raw) || Number(raw) < Number(el.min) || Number(raw) > Number(el.max)) {
+      el.setCustomValidity('Isi bilangan bulat ' + el.min + '-' + el.max);
+      el.reportValidity();
+      return;
+    }
+    ints[key] = Number(raw);
+  }
+  if (ints.hours_start === ints.hours_end) {
+    $('#fuEnd').setCustomValidity('Jam mulai dan sampai tidak boleh sama');
+    $('#fuEnd').reportValidity();
+    return;
+  }
   const btn = $('#fuSave');
   btn.disabled = true;
   try {
     const body = {
-      enabled: $('#fuEnabled').checked,
-      after_days: $('#fuDays').value, max: $('#fuMax').value,
-      hours_start: $('#fuStart').value, hours_end: $('#fuEnd').value,
-      template: $('#fuTemplate').value.trim(), template_lang: $('#fuLang').value.trim(),
+      enabled: $('#fuEnabled').checked, ...ints,
+      template: $('#fuTemplate').value.trim(), template_lang: $('#fuLang').value.trim() || 'id',
     };
     await api('api/settings/followup', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     toast('Pengaturan tersimpan. Berlaku di jadwal follow up berikutnya.', 'ok');
@@ -1675,6 +1706,7 @@ function init() {
   initKnowledge();
   initLeads();
   $('#followupForm').addEventListener('submit', saveSettings);
+  initSettingsForm();
   $('#datePicker').value = localDate();
   $('#monthPicker').value = localDate().slice(0, 7);
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
