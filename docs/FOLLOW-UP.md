@@ -19,7 +19,7 @@ dashboard, dan di-follow up otomatis dengan pesan yang ditulis AI.
    Tombol: **Follow up sekarang (AI)**, **Sudah saya hubungi** (owner menghubungi sendiri),
    **Sudah order**, **Tidak jadi**, **Salin draf** (bila pesan belum terkirim).
    Lead otomatis jadi "Sudah order" bila ada `bot.orders` untuk nomor itu setelah niat order pertama.
-3. **Cron** (workflow terpisah `workflows/follow-up-order.json`, id `follow-up-order`):
+3. **Cron** (workflow terpisah `workflows/follow-up-order.json`, id `follow-up-order`, ikut diimpor `make import`):
    tiap jam di menit 5, hanya di jam kirim, ambil lead dari `rpc/followup_due`,
    minta OpenRouter menulis pesan (bahasa santai, panggil "kak", sebut produk yang diminta,
    satu pertanyaan ringan, tanpa harga/promo karangan, tanpa emoji kecuali sesekali 🙏🏻),
@@ -85,8 +85,7 @@ Pesan template Marketing dikenai biaya per pesan oleh Meta.
 ```bash
 cd ~/simplified-cs-bot && git pull
 make db-migrate FILE=db/001-schema.sql      # tabel bot.order_leads, bot.settings + fungsi (aman diulang)
-make import                                  # workflow utama (backup otomatis dulu)
-make import-followup                         # workflow cron follow up
+make import                                  # workflow utama + cron follow up (backup otomatis dulu)
 docker compose --env-file .env up -d wa-dashboard
 ```
 

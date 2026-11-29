@@ -125,7 +125,7 @@ Prasyarat: Docker Desktop, Node.js 20+, dan API key OpenRouter.
    (cd ../GitHub/savior-app && docker compose up -d)
    make db-init  # sekali untuk database SaViOr baru
    make up
-   make import   # opsional: timpa workflow dengan workflows/wa-admin-lengkap.json (otomatis backup dulu ke backups/workflows_<waktu>/)
+   make import   # opsional: timpa workflow dengan workflows/wa-admin-lengkap.json + follow-up-order.json (otomatis backup dulu ke backups/workflows_<waktu>/)
    ```
 
 4. Buka `http://localhost:5678`, buat akun owner, lalu isi credential
@@ -223,7 +223,7 @@ compose, tanpa dependency eksternal). Di server, dashboard dilayani nginx di con
   Tiket selesai punya tombol *Kirim ulang jawaban*.
 - **Follow up order** — pelanggan yang bilang mau order tetapi chatnya terhenti (tabel
   `bot.order_leads`), dengan tombol follow up AI / tandai sudah dihubungi / sudah order /
-  tidak jadi. Workflow cron `workflows/follow-up-order.json` (`make import-followup`) mengirim
+  tidak jadi. Workflow cron `workflows/follow-up-order.json` (ikut `make import`) mengirim
   follow up yang ditulis AI setelah N hari (default 3). Hari, batas, jam kirim, dan template
   diatur di tab **Pengaturan**. Lewat 24 jam WhatsApp butuh template. Detail: [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
 - **Ringkasan order per tanggal** — perbandingan order (judul item, pcs, tipe item,
