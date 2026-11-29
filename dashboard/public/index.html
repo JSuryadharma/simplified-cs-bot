@@ -704,6 +704,8 @@ function renderDetail(t, opts = {}) {
       esc(ownerAns.text) + '<div class="stamp">' + esc(fmtDate(t.owner_replied_at)) + (t.status === 'resolved' ? ' ✓' : '') + '</div></div>';
     if (t.status === 'owner_replied') chat += '<div class="sys" style="color:var(--red)">Jawaban belum terkirim ke pelanggan. Kirim ulang di bawah.</div>';
     if (t.status === 'resolved') chat += '<div class="sys">Selesai ' + esc(fmtDate(t.resolved_at)) + '</div>';
+  } else if (t.status === 'resolved') {
+    chat += '<div class="sys">Diselesaikan tanpa balasan ' + esc(fmtDate(t.resolved_at)) + '</div>';
   }
 
   // Jawaban yang gagal terkirim: pulihkan gambar lampirannya juga.
@@ -718,14 +720,15 @@ function renderDetail(t, opts = {}) {
       '<div id="attachBox"></div><div id="pickerBox"></div>' +
       '<div class="bar"><textarea id="replyBox" placeholder="Tulis jawaban untuk ' + esc(t.customer_name) + '…">' + esc(draft || (t.status === 'owner_replied' ? ownerAns.text : '')) + '</textarea>' +
       '<button class="btn ghost" id="attachBtn" title="Lampirkan gambar dari knowledge atau upload file">+ Gambar</button>' +
-      '<button class="btn" id="sendBtn">Kirim</button></div>' +
+      '<button class="btn" id="sendBtn">Kirim</button>' +
+      '<button class="btn ghost" id="closeBtn" title="Tutup tiket tanpa mengirim chat ke pelanggan">Selesaikan</button></div>' +
       '<input type="file" id="attachFile" accept="image/jpeg,image/png" hidden>' +
-      '<div class="hint">Dikirim ke ' + esc(t.customer_phone) + ' lewat WhatsApp. Gambar (JPG/PNG, maks 5 MB) dikirim dengan teks sebagai keterangan. Tiket ditandai selesai hanya jika pesan diterima WhatsApp. Ctrl/⌘ + Enter untuk kirim.</div>';
+      '<div class="hint">Dikirim ke ' + esc(t.customer_phone) + ' lewat WhatsApp. Gambar (JPG/PNG, maks 5 MB) dikirim dengan teks sebagai keterangan. Tiket ditandai selesai hanya jika pesan diterima WhatsApp. Ctrl/⌘ + Enter untuk kirim. "Selesaikan" menutup tiket tanpa mengirim chat.</div>';
   } else if (t.owner_answer) {
     composer = '<div id="sendResult"></div><div class="bar"><div class="hint" style="flex:1">Tiket selesai. Jika pelanggan tidak menerima jawaban, kirim ulang.</div>' +
       '<button class="btn ghost" id="resendBtn">Kirim ulang jawaban</button></div>';
   } else {
-    composer = '<div class="hint">Tiket ditutup.</div>';
+    composer = '<div class="hint">Tiket diselesaikan tanpa balasan ke pelanggan.</div>';
   }
 
   pane.innerHTML =
@@ -773,6 +776,8 @@ function renderDetail(t, opts = {}) {
   }
   const resendBtn = $('#resendBtn');
   if (resendBtn) resendBtn.addEventListener('click', () => resend(t));
+  const closeBtn = $('#closeBtn');
+  if (closeBtn) closeBtn.addEventListener('click', () => closeTicket(t));
   $('#recsBox').addEventListener('click', (e) => {
     const send = e.target.closest('[data-send]');
     if (send) {
@@ -958,6 +963,26 @@ async function sendReply(t) {
   } finally {
     const b = $('#sendBtn');
     if (b) { b.disabled = false; b.textContent = 'Kirim'; }
+  }
+}
+
+// Tutup tiket tanpa mengirim chat ke pelanggan (mis. sudah dibahas di luar bot).
+async function closeTicket(t) {
+  if (!confirm('Selesaikan tiket #' + t.code + ' tanpa mengirim chat ke ' + t.customer_name + '?')) return;
+  const btn = $('#closeBtn');
+  btn.disabled = true;
+  btn.textContent = 'Menyelesaikan…';
+  try {
+    await post('api/tickets/' + t.ticket_id + '/close');
+    toast('Tiket #' + t.code + ' diselesaikan tanpa chat.', 'ok');
+    await loadTickets();
+  } catch (err) {
+    await loadTickets();
+    showResult('err', err.message);
+    toast('Gagal menyelesaikan tiket.', 'err');
+  } finally {
+    const b = $('#closeBtn');
+    if (b) { b.disabled = false; b.textContent = 'Selesaikan'; }
   }
 }
 

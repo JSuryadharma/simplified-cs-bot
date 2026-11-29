@@ -577,6 +577,19 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.status, result.data);
     }
 
+    // Tombol "Selesaikan": tutup tiket tanpa mengirim chat apa pun ke pelanggan.
+    if (req.method === 'POST' && /^\/api\/tickets\/[0-9a-f-]{36}\/close$/i.test(path)) {
+      const ticketId = path.split('/')[3];
+      try {
+        const result = await callRpc('dashboard_close_ticket', { p_ticket_id: ticketId });
+        if (result.closed === false) return json(res, 409, { error: 'already_closed', message: 'Tiket sudah selesai.' });
+        return json(res, 200, { ok: true, ...result });
+      } catch (err) {
+        if (/ticket_not_found/.test(err.message)) return json(res, 404, { error: 'ticket_not_found', message: 'Tiket tidak ditemukan.' });
+        throw err;
+      }
+    }
+
     // Kirim ulang jawaban owner yang sudah tersimpan (mis. pengiriman sebelumnya gagal).
     if (req.method === 'POST' && /^\/api\/tickets\/[^/]+\/resend$/.test(path)) {
       const ticketId = path.split('/')[3];
