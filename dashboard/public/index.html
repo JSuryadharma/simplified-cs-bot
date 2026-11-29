@@ -1537,12 +1537,13 @@ async function leadAction(id, act, btn) {
     if (note === null) return;
   }
   btn.disabled = true;
+  const label = btn.textContent;
   try {
     if (act === 'followup') {
+      btn.textContent = 'AI menulis & mengirim…';
       const r = await post('api/leads/' + id + '/followup', {});
-      toast(r.message || 'Follow up diproses', 'ok');
-      setTimeout(loadLeads, 8000);
-      setTimeout(loadLeads, 20000);
+      toast(r.message || 'Follow up diproses', r.sent ? 'ok' : 'err');
+      await loadLeads();
     } else {
       await post('api/leads/' + id + '/action', { action: act, note });
       toast('Tersimpan', 'ok');
@@ -1552,6 +1553,7 @@ async function leadAction(id, act, btn) {
     toast(err.message, 'err');
   } finally {
     btn.disabled = false;
+    btn.textContent = label;
   }
 }
 function initLeads() {

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { resolveReplyImage, ReplyImageError, REPLY_DIR, REPLY_FILE } from './reply-image.mjs';
 import { KB_CATEGORIES, KB_CATEGORY_LABELS, buildEdit, applyEditToDataset, formatDataset } from './knowledge-edit.mjs';
+import { runFollowups } from './followup.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4000);
@@ -19,9 +20,13 @@ const LM_CHAT_MODEL = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3-super-1
 const N8N_OWNER_WEBHOOK_URL = process.env.N8N_OWNER_WEBHOOK_URL || '';
 const DASHBOARD_SEND_SECRET = process.env.DASHBOARD_SEND_SECRET || '';
 const TZ = process.env.TZ || 'Asia/Jakarta';
-// Tab Follow up (lead order yang belum di-follow up) dan tombol "Follow up sekarang"
-const N8N_FOLLOWUP_WEBHOOK_URL = process.env.N8N_FOLLOWUP_WEBHOOK_URL ||
-  (N8N_OWNER_WEBHOOK_URL ? N8N_OWNER_WEBHOOK_URL.replace(/owner\/command\/?$/, 'followup/run') : '');
+// Follow up order: dijadwalkan dan ditulis AI di backend dashboard ini (dashboard/followup.mjs).
+// Pengiriman WhatsApp lewat webhook n8n followup/send karena token WhatsApp ada di credential n8n.
+const N8N_FOLLOWUP_SEND_URL = process.env.N8N_FOLLOWUP_SEND_URL ||
+  (N8N_OWNER_WEBHOOK_URL ? N8N_OWNER_WEBHOOK_URL.replace(/owner\/command\/?$/, 'followup/send') : '');
+const FOLLOWUP_CHECK_MINUTES = Math.max(1, Number(process.env.FOLLOWUP_CHECK_MINUTES || 15));
+const FOLLOWUP_BATCH = Math.max(1, Number(process.env.FOLLOWUP_BATCH || 20));
+const LM_FALLBACK_MODELS = String(process.env.OPENROUTER_FALLBACK_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean);
 // Default pengaturan follow up dari .env; nilai dari menu Pengaturan (bot.settings 'followup') menang.
 const envHours = String(process.env.FOLLOWUP_HOURS || '9-19').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
 const FOLLOWUP_DEFAULTS = {
@@ -197,28 +202,67 @@ async function ownerCommand(body) {
   return { status: res.status, data };
 }
 
-// Minta workflow follow-up-order mengirim follow up untuk satu lead sekarang.
-// Webhook n8n menjawab langsung (onReceived); hasilnya terlihat di daftar lead beberapa detik kemudian.
-async function triggerFollowup(leadId) {
-  if (!N8N_FOLLOWUP_WEBHOOK_URL || !DASHBOARD_SEND_SECRET) {
-    return { status: 503, data: { error: 'followup_endpoint_not_configured', message: 'Isi N8N_FOLLOWUP_WEBHOOK_URL (atau N8N_OWNER_WEBHOOK_URL) dan DASHBOARD_SEND_SECRET.' } };
+// ---------- Follow up order (backend) ----------
+async function followupLlm(requestBody) {
+  const res = await fetch(`${LM_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${LM_TOKEN}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      ...requestBody,
+      model: LM_CHAT_MODEL,
+      ...(LM_FALLBACK_MODELS.length ? { models: [LM_CHAT_MODEL, ...LM_FALLBACK_MODELS].slice(0, 3) } : {}),
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  return res.json().catch(() => ({ error: { message: `${res.status} ${res.statusText}` } }));
+}
+
+async function followupSendWa(payload) {
+  if (!N8N_FOLLOWUP_SEND_URL || !DASHBOARD_SEND_SECRET) {
+    throw new Error('isi N8N_FOLLOWUP_SEND_URL (atau N8N_OWNER_WEBHOOK_URL) dan DASHBOARD_SEND_SECRET');
   }
-  let res;
-  try {
-    res = await fetch(N8N_FOLLOWUP_WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-dashboard-secret': DASHBOARD_SEND_SECRET },
-      body: JSON.stringify({ lead_id: leadId }),
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch (err) {
-    return { status: 502, data: { error: 'n8n_unreachable', message: `Tidak dapat menghubungi n8n: ${err.message}` } };
-  }
-  if (res.status === 404) {
-    return { status: 502, data: { error: 'followup_workflow_inactive', message: 'Workflow follow up belum aktif di n8n (jalankan make import-followup).' } };
-  }
-  if (!res.ok) return { status: 502, data: { error: 'n8n_error', message: `n8n: ${res.status} ${res.statusText}` } };
-  return { status: 202, data: { accepted: true, message: 'Follow up sedang ditulis AI dan dikirim.' } };
+  const res = await fetch(N8N_FOLLOWUP_SEND_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-dashboard-secret': DASHBOARD_SEND_SECRET },
+    body: JSON.stringify({ payload }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (res.status === 404) throw new Error('webhook followup/send belum aktif di n8n (jalankan make import)');
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new Error('secret dashboard ditolak n8n (cek DASHBOARD_SEND_SECRET)');
+  return data;
+}
+
+const followupDeps = {
+  callRpc,
+  getSettings: async () => (await followupSettings()).settings,
+  llm: followupLlm,
+  sendWa: followupSendWa,
+  tz: TZ,
+  batch: FOLLOWUP_BATCH,
+  log: (msg) => process.stdout.write(`[follow-up] ${msg}\n`),
+};
+
+// Satu putaran pada satu waktu (jadwal dan tombol tidak boleh mengirim dobel)
+let followupRunning = null;
+async function runFollowupsOnce(options = {}) {
+  while (followupRunning) await followupRunning.catch(() => {});
+  followupRunning = runFollowups(followupDeps, options);
+  try { return await followupRunning; } finally { followupRunning = null; }
+}
+
+function startFollowupScheduler() {
+  const tick = async () => {
+    try {
+      const out = await runFollowupsOnce();
+      if (out.results.length) followupDeps.log(`jadwal: ${out.results.filter((r) => r.sent).length}/${out.results.length} terkirim`);
+    } catch (err) {
+      followupDeps.log(`jadwal gagal: ${err.message}`);
+    }
+  };
+  setTimeout(tick, 30_000);
+  setInterval(tick, FOLLOWUP_CHECK_MINUTES * 60_000);
+  followupDeps.log(`scheduler aktif, cek tiap ${FOLLOWUP_CHECK_MINUTES} menit`);
 }
 
 function dayRange(dateStr) {
@@ -614,8 +658,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && /^\/api\/leads\/[0-9a-f-]{36}\/followup$/i.test(path)) {
-      const result = await triggerFollowup(path.split('/')[3]);
-      return json(res, result.status, result.data);
+      const out = await runFollowupsOnce({ leadId: path.split('/')[3] });
+      const r = out.results[0];
+      if (!r) return json(res, 409, { error: 'lead_not_active', message: 'Lead tidak aktif lagi (sudah order / ditutup).' });
+      return json(res, 200, { ...r, message: r.sent ? 'Follow up terkirim.' : 'Follow up tidak terkirim: ' + r.error });
     }
 
     // Ringkasan order oleh AI (dulu perintah WhatsApp /pesanan).
@@ -711,4 +757,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   process.stdout.write(`[wa-dashboard] listening on :${PORT}${BASE_PATH} (tz=${TZ})\n`);
+  if (!/^(false|0|off|no)$/i.test(String(process.env.FOLLOWUP_SCHEDULER || 'true'))) startFollowupScheduler();
 });

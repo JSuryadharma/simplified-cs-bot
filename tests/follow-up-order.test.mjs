@@ -1,7 +1,8 @@
 // Tes follow up order yang terhenti (tanpa n8n):
 // - workflow utama: cabang "Siapkan Catat Lead" -> "DB Catat Lead Order" (deteksi niat order),
-// - workflow follow-up-order: parameter jadwal/dashboard, prompt AI, perapian pesan + payload
-//   WhatsApp (text / template / tidak dikirim di luar 24 jam), hasil kirim, dan wiring.
+// - backend dashboard (dashboard/followup.mjs): jadwal, prompt AI, perapian pesan, payload
+//   WhatsApp (text / template / tidak dikirim di luar 24 jam), hasil kirim, satu putaran,
+// - workflow n8n follow-up-order: hanya endpoint kirim WhatsApp (followup/send).
 // Tes SQL (bot.order_leads) dijalankan manual di Postgres, lihat docs/FOLLOW-UP.md.
 // Jalankan: node tests/follow-up-order.test.mjs
 import { readFileSync } from 'node:fs';
@@ -18,15 +19,7 @@ const node = (wf, name) => {
 const targets = (wf, name, output = 0) => (wf.connections[name]?.main?.[output] || []).map((c) => c.node);
 const stub = (nodes) => (name) => ({ first: () => ({ json: nodes[name] }), item: { json: nodes[name] } });
 const run = (src, names, values) => new Function(...names, src)(...values);
-const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
-
-const snippet = {
-  lead: read('../workflows/snippets/catat-lead-order.js'),
-  param: read('../workflows/snippets/parameter-follow-up.js'),
-  prompt: read('../workflows/snippets/siapkan-follow-up.js'),
-  rapikan: read('../workflows/snippets/rapikan-follow-up.js'),
-  hasil: read('../workflows/snippets/hasil-kirim-follow-up.js'),
-};
+const snippet = { lead: read('../workflows/snippets/catat-lead-order.js') };
 
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
@@ -78,154 +71,36 @@ test('balasan bot dicatat hanya untuk AUTO_REPLY', () => {
   assert.deepEqual(Object.keys(r).sort(), ['p_bot_reply', 'p_konteks', 'p_name', 'p_order_intent', 'p_phone', 'p_text']);
 });
 
-// ---------- workflow follow-up-order ----------
-// trigger: {} = jadwal, { headers, body } = webhook dashboard; db = pengaturan dari menu Pengaturan (bot.settings)
-const param = (trigger, env = {}, db = {}) => run(snippet.param, ['$', '$input', '$env'], [
-  (name) => {
-    if (name !== 'Webhook Follow Up Sekarang' || !(trigger.headers || trigger.body)) throw new Error(`node ${name} belum dijalankan`);
-    return { first: () => ({ json: trigger }) };
-  },
-  { first: () => ({ json: { key: 'followup', value: db } }) },
-  env,
-])[0].json;
-const jamJakarta = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Jakarta' }).format(new Date())) % 24;
-const semuaJam = { FOLLOWUP_HOURS: '0-24' };
-
-test('isi node workflow follow up sama dengan snippet', () => {
-  assert.equal(node(fu, 'Siapkan Parameter').parameters.jsCode, snippet.param);
-  assert.equal(node(fu, 'Siapkan Prompt Follow Up').parameters.jsCode, snippet.prompt);
-  assert.equal(node(fu, 'Rapikan Pesan Follow Up').parameters.jsCode, snippet.rapikan);
-  assert.equal(node(fu, 'Rapikan Pesan Follow Up').parameters.mode, 'runOnceForEachItem');
-  assert.equal(node(fu, 'Hasil Kirim Follow Up').parameters.jsCode, snippet.hasil);
-  assert.equal(node(fu, 'Hasil Kirim Follow Up').parameters.mode, 'runOnceForEachItem');
-});
-
-test('wiring workflow follow up', () => {
-  assert.equal(fu.id, 'follow-up-order');
-  assert.deepEqual(targets(fu, 'Jadwal Follow Up'), ['DB Pengaturan Follow Up']);
-  assert.deepEqual(targets(fu, 'Webhook Follow Up Sekarang'), ['DB Pengaturan Follow Up']);
-  assert.deepEqual(targets(fu, 'DB Pengaturan Follow Up'), ['Siapkan Parameter']);
-  assert.match(node(fu, 'DB Pengaturan Follow Up').parameters.url, /\/rpc\/get_settings/);
-  assert.equal(node(fu, 'DB Pengaturan Follow Up').onError, 'continueRegularOutput');
-  assert.deepEqual(targets(fu, 'Boleh Jalan?', 0), ['DB Lead Jatuh Tempo']);
-  assert.deepEqual(targets(fu, 'Boleh Jalan?', 1), ['Lewati']);
-  assert.deepEqual(targets(fu, 'DB Lead Jatuh Tempo'), ['Siapkan Prompt Follow Up']);
-  assert.deepEqual(targets(fu, 'Siapkan Prompt Follow Up'), ['LLM Tulis Follow Up']);
-  assert.deepEqual(targets(fu, 'LLM Tulis Follow Up'), ['Rapikan Pesan Follow Up']);
-  assert.deepEqual(targets(fu, 'Rapikan Pesan Follow Up'), ['Siap Kirim?']);
-  assert.deepEqual(targets(fu, 'Siap Kirim?', 0), ['Kirim Follow Up WA']);
-  assert.deepEqual(targets(fu, 'Siap Kirim?', 1), ['DB Catat Follow Up']);
-  assert.deepEqual(targets(fu, 'Hasil Kirim Follow Up'), ['DB Catat Follow Up']);
-  assert.match(node(fu, 'DB Lead Jatuh Tempo').parameters.url, /\/rpc\/followup_due/);
-  assert.match(node(fu, 'DB Catat Follow Up').parameters.url, /\/rpc\/mark_followup/);
-  const wh = node(fu, 'Webhook Follow Up Sekarang').parameters;
-  assert.equal(wh.path, 'followup/run');
-  assert.equal(wh.responseMode, 'onReceived');
-});
-
-test('kirim WhatsApp lewat nomor bisnis dengan credential WhatsApp', () => {
-  const n = node(fu, 'Kirim Follow Up WA');
-  assert.match(n.parameters.url, /WA_BUSINESS_PHONE_NUMBER_ID \|\| '1206698449192012'/);
-  assert.equal(n.parameters.nodeCredentialType, 'whatsAppApi');
-  assert.equal(n.credentials.whatsAppApi.name, 'WhatsApp account');
-  assert.equal(n.parameters.options.response.response.neverError, true);
-});
-
-test('parameter jadwal: default 3 hari, maks 1, bisa diubah lewat env', () => {
-  const d = param({}, semuaJam);
-  assert.equal(d.run, true);
-  assert.equal(d.source, 'jadwal');
-  assert.equal(d.p_days, 3);
-  assert.equal(d.p_max, 1);
-  assert.equal(d.p_lead_id, null);
-  const c = param({}, { ...semuaJam, FOLLOWUP_AFTER_DAYS: '0,5', FOLLOWUP_MAX: '2', FOLLOWUP_BATCH: '5' });
-  assert.equal(c.p_days, 0.5);
-  assert.equal(c.p_max, 2);
-  assert.equal(c.p_limit, 5);
-  assert.equal(param({}, { ...semuaJam, FOLLOWUP_ENABLED: 'false' }).run, false);
-});
-
-test('parameter: pengaturan dashboard menang atas env, kosong = env', () => {
-  const env = { FOLLOWUP_HOURS: '0-24', FOLLOWUP_AFTER_DAYS: '3', FOLLOWUP_MAX: '1', WA_FOLLOWUP_TEMPLATE: 'dari_env' };
-  const r = param({}, env, { after_days: 5, max: 2, template: 'follow_up_order', template_lang: 'en', batch: 7 });
-  assert.equal(r.p_days, 5);
-  assert.equal(r.p_max, 2);
-  assert.equal(r.p_limit, 7);
-  assert.equal(r.template, 'follow_up_order');
-  assert.equal(r.template_lang, 'en');
-  const kosong = param({}, env, { after_days: '', template: '' });
-  assert.equal(kosong.p_days, 3);
-  assert.equal(kosong.template, 'dari_env');
-  assert.equal(kosong.template_lang, 'id');
-  assert.equal(param({}, env, { enabled: false }).run, false);
-  const gagalDb = run(snippet.param, ['$', '$input', '$env'], [() => { throw new Error('x'); }, { first: () => ({ json: { message: 'error' } }) }, env])[0].json;
-  assert.equal(gagalDb.p_days, 3, 'DB gagal dibaca -> env');
-});
-
-test('parameter: jam kirim dari pengaturan dashboard', () => {
-  const luar = { hours_start: (jamJakarta + 1) % 24, hours_end: (jamJakarta + 2) % 24 };
-  assert.equal(param({}, { FOLLOWUP_HOURS: '0-24' }, luar).run, false);
-  assert.equal(param({}, { FOLLOWUP_HOURS: `${(jamJakarta + 1) % 24}-${(jamJakarta + 2) % 24}` }, { hours_start: 0, hours_end: 24 }).run, true);
-});
-
-test('prompt: template dan bahasa dari Siapkan Parameter', () => {
-  const items = [LEAD].map((json) => ({ json }));
-  const out = run(snippet.prompt, ['$', '$input', '$env'], [
-    (name) => ({ first: () => ({ json: name === 'Siapkan Parameter' ? { template: 'follow_up_order', template_lang: 'id' } : {} }) }),
-    { all: () => items }, {},
-  ]).map((i) => i.json)[0];
-  assert.equal(out.mode, 'template');
-  assert.equal(out.template, 'follow_up_order');
-  assert.equal(out.template_lang, 'id');
-});
-
-test('parameter jadwal: di luar jam kirim tidak jalan', () => {
-  const luar = `${(jamJakarta + 1) % 24}-${(jamJakarta + 2) % 24}`;
-  const r = param({}, { FOLLOWUP_HOURS: luar });
-  assert.equal(r.run, false);
-  assert.match(r.reason, /di luar jam kirim/);
-  assert.equal(param({}, { FOLLOWUP_HOURS: `${jamJakarta}-${(jamJakarta + 1) % 24 || 24}` }).run, true);
-});
-
-test('parameter dashboard: butuh secret + lead_id, jalan walau cron dimatikan', () => {
-  const id = '07bcee1e-a2a0-45c0-946b-e30391dfe099';
-  const env = { DASHBOARD_SEND_SECRET: 's3cret', FOLLOWUP_ENABLED: 'false', FOLLOWUP_HOURS: `${(jamJakarta + 1) % 24}-${(jamJakarta + 2) % 24}` };
-  const ok = param({ headers: { 'x-dashboard-secret': 's3cret' }, body: { lead_id: id } }, env);
-  assert.equal(ok.run, true);
-  assert.equal(ok.source, 'dashboard');
-  assert.equal(ok.p_lead_id, id);
-  assert.equal(param({ headers: { 'x-dashboard-secret': 'salah' }, body: { lead_id: id } }, env).run, false);
-  assert.equal(param({ headers: {}, body: { lead_id: id } }, { FOLLOWUP_HOURS: '0-24' }).run, false, 'secret kosong ditolak');
-  assert.equal(param({ headers: { 'x-dashboard-secret': 's3cret' }, body: { lead_id: 'x; drop' } }, env).run, false);
-});
-
+// ---------- backend dashboard: dashboard/followup.mjs ----------
+const F = await import('../dashboard/followup.mjs');
+const SETTINGS = { enabled: true, after_days: 3, max: 1, hours_start: 0, hours_end: 24, template: '', template_lang: 'id' };
+const jamJakarta = F.hourIn('Asia/Jakarta');
 const LEAD = {
   lead_id: '07bcee1e-a2a0-45c0-946b-e30391dfe099', customer_phone: '6281200000001', customer_name: 'Pelanggan 1',
   intent_text: 'saya mau order kaos', konteks_order: 'butuh referensi; produk: kaos', last_customer_text: 'Butuh referensi',
   last_bot_text: 'Kalau boleh tau kakak mau order jenis apa?', followup_count: 0, within_24h: false,
   last_activity_at: new Date(Date.now() - 4 * 86400000).toISOString(),
 };
-const prompt = (items, env = {}) => run(snippet.prompt, ['$', '$input', '$env'], [() => { throw new Error('belum dijalankan'); }, { all: () => items.map((json) => ({ json })) }, env]).map((i) => i.json);
+const llmOk = (pesan) => ({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pesan }) } }] });
 
-test('prompt: satu item per lead, dari array PostgREST atau item terpisah', () => {
-  assert.equal(prompt([[LEAD, { ...LEAD, lead_id: 'b' }]]).length, 2);
-  assert.equal(prompt([LEAD, { ...LEAD, lead_id: 'b' }]).length, 2);
-  assert.equal(prompt([[]]).length, 0);
-  assert.equal(prompt([{}]).length, 0);
+test('jadwal: aktif/mati dan jam kirim dari pengaturan', () => {
+  assert.equal(F.shouldRunNow(SETTINGS, 'Asia/Jakarta').run, true);
+  assert.equal(F.shouldRunNow({ ...SETTINGS, enabled: false }, 'Asia/Jakarta').run, false);
+  const luar = F.shouldRunNow({ ...SETTINGS, hours_start: (jamJakarta + 1) % 24, hours_end: (jamJakarta + 2) % 24 }, 'Asia/Jakarta');
+  assert.equal(luar.run, false);
+  assert.match(luar.reason, /di luar jam kirim/);
 });
 
-test('prompt: mode kirim mengikuti aturan 24 jam', () => {
-  assert.equal(prompt([{ ...LEAD, within_24h: true }])[0].mode, 'text');
-  assert.equal(prompt([LEAD])[0].mode, 'none');
-  const t = prompt([LEAD], { WA_FOLLOWUP_TEMPLATE: 'follow_up_order' })[0];
-  assert.equal(t.mode, 'template');
-  assert.equal(t.template, 'follow_up_order');
+test('mode kirim mengikuti aturan 24 jam WhatsApp', () => {
+  assert.equal(F.sendMode({ within_24h: true }, SETTINGS), 'text');
+  assert.equal(F.sendMode({ within_24h: false }, SETTINGS), 'none');
+  assert.equal(F.sendMode({ within_24h: false }, { ...SETTINGS, template: 'follow_up_order' }), 'template');
 });
 
 test('prompt: isi konteks lead, aturan gaya, dan schema JSON', () => {
-  const p = prompt([LEAD], { WA_FOLLOWUP_TEMPLATE: 'x' })[0];
-  const system = p.requestBody.messages[0].content;
-  const payload = JSON.parse(p.requestBody.messages[1].content);
+  const body = F.buildPrompt(LEAD, 'template');
+  const system = body.messages[0].content;
+  const payload = JSON.parse(body.messages[1].content);
   assert.equal(payload.niat_order, 'saya mau order kaos');
   assert.equal(payload.konteks_order, 'butuh referensi; produk: kaos');
   assert.equal(payload.follow_up_ke, 1);
@@ -235,94 +110,142 @@ test('prompt: isi konteks lead, aturan gaya, dan schema JSON', () => {
   assert.match(system, /"kak"/);
   assert.match(system, /🤗/);
   assert.match(system, /Jangan menyebut harga/);
-  assert.deepEqual(p.requestBody.response_format.json_schema.schema.required, ['pesan']);
-  assert.ok(p.requestBody.temperature >= 0.7, 'variasi kalimat');
-  const kedua = JSON.parse(prompt([{ ...LEAD, followup_count: 1, last_followup_text: 'Kak, masih jadi order kaosnya?' }])[0].requestBody.messages[1].content);
+  assert.deepEqual(body.response_format.json_schema.schema.required, ['pesan']);
+  assert.ok(body.temperature >= 0.7, 'variasi kalimat');
+  const kedua = JSON.parse(F.buildPrompt({ ...LEAD, followup_count: 1, last_followup_text: 'Kak, masih jadi?' }, 'text').messages[1].content);
   assert.equal(kedua.follow_up_ke, 2);
-  assert.equal(kedua.follow_up_sebelumnya, 'Kak, masih jadi order kaosnya?');
+  assert.equal(kedua.follow_up_sebelumnya, 'Kak, masih jadi?');
+  assert.equal(kedua.tanpa_sapaan, false);
 });
-
-const rapikan = (pesan, prep = {}, res = null, env = {}) => run(snippet.rapikan, ['$', '$json', '$env'], [
-  stub({ 'Siapkan Prompt Follow Up': { lead_id: LEAD.lead_id, customer_phone: '6281200000001', mode: 'text', template: '', ...prep } }),
-  res || { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pesan }) } }] },
-  env,
-]).json;
 
 test('rapikan: emoji dibuang, maksimal satu 🙏🏻 di akhir, satu paragraf', () => {
-  const r = rapikan('Siang kak 🤗😊\nkemarin sempat tanya kaos ya.\n\nMasih jadi order? 🙏🏻🙏🏻');
-  assert.equal(r.p_text, 'Siang kak kemarin sempat tanya kaos ya. Masih jadi order? 🙏🏻');
-  assert.ok(!/🤗|😊/u.test(r.p_text));
-  assert.equal((r.p_text.match(/🙏/gu) || []).length, 1);
-  assert.ok(!r.p_text.includes('\n'));
-  assert.equal(r.send, true);
-  assert.equal(r.p_error, '');
+  const p = F.cleanMessage(llmOk('Siang kak 🤗😊\nkemarin sempat tanya kaos ya.\n\nMasih jadi order? 🙏🏻🙏🏻'), 'text');
+  assert.equal(p, 'Siang kak kemarin sempat tanya kaos ya. Masih jadi order? 🙏🏻');
+  assert.equal((p.match(/🙏/gu) || []).length, 1);
 });
 
-test('rapikan: payload text untuk dalam 24 jam', () => {
-  const r = rapikan('Kak, masih jadi order kaosnya?');
-  assert.deepEqual(r.whatsapp_payload, { messaging_product: 'whatsapp', recipient_type: 'individual', to: '6281200000001', type: 'text', text: { preview_url: false, body: 'Kak, masih jadi order kaosnya?' } });
+test('rapikan: mode template membuang sapaan (template sudah "Halo kak,")', () => {
+  assert.equal(F.cleanMessage(llmOk('Halo kak, kemarin sempat tanya kaos. Masih jadi?'), 'template'), 'Kemarin sempat tanya kaos. Masih jadi?');
 });
 
-test('rapikan: payload template, sapaan di awal dibuang (template sudah "Halo kak,")', () => {
-  const r = rapikan('Halo kak, kemarin sempat tanya kaos. Masih jadi?', { mode: 'template', template: 'follow_up_order' }, null, { WA_FOLLOWUP_TEMPLATE_LANG: 'id' });
-  assert.equal(r.p_text, 'Kemarin sempat tanya kaos. Masih jadi?');
-  assert.equal(r.whatsapp_payload.type, 'template');
-  assert.equal(r.whatsapp_payload.template.name, 'follow_up_order');
-  assert.equal(r.whatsapp_payload.template.language.code, 'id');
-  assert.deepEqual(r.whatsapp_payload.template.components, [{ type: 'body', parameters: [{ type: 'text', text: 'Kemarin sempat tanya kaos. Masih jadi?' }] }]);
-  assert.equal(r.send, true);
+test('rapikan: jawaban AI gagal/terpotong/placeholder -> kosong', () => {
+  assert.equal(F.cleanMessage({ error: { message: 'rate limit' } }, 'text'), '');
+  assert.equal(F.cleanMessage({ choices: [{ finish_reason: 'length', message: { content: '{"pesan":"Kak' } }] }, 'text'), '');
+  assert.equal(F.cleanMessage(llmOk('[nama] {{1}}'), 'text'), '');
+  const panjang = F.cleanMessage(llmOk(Array.from({ length: 30 }, (_, i) => `Kalimat ke ${i} tentang kaos.`).join(' ')), 'text');
+  assert.ok(panjang.length <= 600 && panjang.endsWith('.'));
 });
 
-test('rapikan: lewat 24 jam tanpa template -> tidak dikirim, draf + alasan disimpan', () => {
-  const r = rapikan('Kak, masih jadi order kaosnya?', { mode: 'none' });
-  assert.equal(r.send, false);
-  assert.equal(r.p_sent, false);
-  assert.equal(r.p_text, 'Kak, masih jadi order kaosnya?');
-  assert.match(r.p_error, /24 jam/);
-  assert.match(r.p_error, /menu Pengaturan/);
+test('payload WhatsApp text dan template', () => {
+  assert.deepEqual(F.buildPayload('+62 812-0000-0001', 'Kak, masih jadi?', 'text', SETTINGS),
+    { messaging_product: 'whatsapp', recipient_type: 'individual', to: '6281200000001', type: 'text', text: { preview_url: false, body: 'Kak, masih jadi?' } });
+  const t = F.buildPayload('6281200000001', 'Masih jadi?', 'template', { ...SETTINGS, template: 'follow_up_order' });
+  assert.equal(t.template.name, 'follow_up_order');
+  assert.equal(t.template.language.code, 'id');
+  assert.deepEqual(t.template.components, [{ type: 'body', parameters: [{ type: 'text', text: 'Masih jadi?' }] }]);
 });
 
-test('rapikan: AI gagal / terpotong -> tidak dikirim', () => {
-  const gagal = rapikan('', {}, { error: { message: 'rate limit' } });
-  assert.equal(gagal.send, false);
-  assert.match(gagal.p_error, /AI gagal.*rate limit/);
-  const potong = rapikan('', {}, { choices: [{ finish_reason: 'length', message: { content: '{"pesan":"Kak' } }] });
-  assert.equal(potong.send, false);
-  assert.equal(rapikan('[nama] {{1}}').send, false, 'placeholder saja dianggap kosong');
+test('hasil kirim: sukses / error Meta dijelaskan', () => {
+  assert.deepEqual(F.readSendResult({ messages: [{ id: 'wamid.X' }] }), { sent: true, error: '', messageId: 'wamid.X' });
+  const a = F.readSendResult({ error: { code: 131047, message: 'Re-engagement message' } });
+  assert.equal(a.sent, false);
+  assert.match(a.error, /131047.*24 jam/);
+  assert.match(F.readSendResult({ error: { code: 132001, message: 'x' } }).error, /template/i);
 });
 
-test('rapikan: pesan panjang dipotong di akhir kalimat', () => {
-  const panjang = Array.from({ length: 30 }, (_, i) => `Kalimat ke ${i} tentang kaos.`).join(' ');
-  const r = rapikan(panjang);
-  assert.ok(r.p_text.length <= 600);
-  assert.ok(r.p_text.endsWith('.'));
+const fakeDeps = (over = {}) => {
+  const calls = { rpc: [], llm: 0, wa: [] };
+  const deps = {
+    getSettings: async () => SETTINGS,
+    callRpc: async (fn, body) => { calls.rpc.push([fn, body]); return fn === 'followup_due' ? [LEAD] : {}; },
+    llm: async () => { calls.llm++; return llmOk('Kak, kemarin sempat tanya kaos. Masih jadi order?'); },
+    sendWa: async (payload) => { calls.wa.push(payload); return { messages: [{ id: 'wamid.1' }] }; },
+    ...over,
+  };
+  return { deps, calls };
+};
+
+test('putaran: lead di luar 24 jam tanpa template -> tidak dikirim, draf dicatat', async () => {
+  const { deps, calls } = fakeDeps();
+  const out = await F.runFollowups(deps);
+  assert.equal(out.ran, true);
+  assert.equal(calls.wa.length, 0);
+  const mark = calls.rpc.find(([fn]) => fn === 'mark_followup')[1];
+  assert.equal(mark.p_sent, false);
+  assert.equal(mark.p_text, 'Kak, kemarin sempat tanya kaos. Masih jadi order?');
+  assert.match(mark.p_error, /24 jam/);
+  assert.deepEqual(calls.rpc[0], ['followup_due', { p_days: 3, p_max: 1, p_lead_id: null, p_limit: 20 }]);
 });
 
-const hasil = (res) => run(snippet.hasil, ['$', '$json'], [stub({ 'Rapikan Pesan Follow Up': { p_lead_id: LEAD.lead_id, p_text: 'Kak, masih jadi?', p_sent: false, p_error: '' } }), res]).json;
-
-test('hasil kirim: sukses bila ada message id', () => {
-  const r = hasil({ messages: [{ id: 'wamid.X' }] });
-  assert.equal(r.p_sent, true);
-  assert.equal(r.p_error, '');
-  assert.equal(r.provider_message_id, 'wamid.X');
+test('putaran: dengan template -> dikirim lewat n8n dan dicatat terkirim', async () => {
+  const { deps, calls } = fakeDeps({ getSettings: async () => ({ ...SETTINGS, template: 'follow_up_order', after_days: 2, max: 2 }) });
+  const out = await F.runFollowups(deps, {});
+  assert.equal(out.results[0].sent, true);
+  assert.equal(calls.wa[0].type, 'template');
+  assert.equal(calls.rpc[0][1].p_days, 2);
+  const mark = calls.rpc.find(([fn]) => fn === 'mark_followup')[1];
+  assert.equal(mark.p_sent, true);
+  assert.equal(mark.p_error, null);
 });
 
-test('hasil kirim: error Meta dijelaskan (24 jam / template)', () => {
-  const a = hasil({ error: { code: 131047, message: 'Re-engagement message' } });
-  assert.equal(a.p_sent, false);
-  assert.match(a.p_error, /131047/);
-  assert.match(a.p_error, /24 jam/);
-  const b = hasil({ error: { code: 132001, message: 'Template name does not exist in the translation' } });
-  assert.match(b.p_error, /template/i);
+test('putaran: jadwal tidak jalan saat dimatikan, tombol manual tetap jalan', async () => {
+  const { deps, calls } = fakeDeps({ getSettings: async () => ({ ...SETTINGS, enabled: false }) });
+  assert.equal((await F.runFollowups(deps)).ran, false);
+  assert.equal(calls.rpc.length, 0);
+  const manual = await F.runFollowups(deps, { leadId: LEAD.lead_id });
+  assert.equal(manual.ran, true);
+  assert.equal(calls.rpc[0][1].p_lead_id, LEAD.lead_id);
 });
 
-test('tidak ada emoji di template pesan sistem selain aturan', () => {
-  for (const s of [snippet.param, snippet.hasil]) assert.ok(!EMOJI.test(s));
+test('putaran: AI atau n8n gagal -> dicatat gagal, tidak berhenti', async () => {
+  const a = fakeDeps({ llm: async () => { throw new Error('timeout'); } });
+  await F.runFollowups(a.deps);
+  assert.match(a.calls.rpc.find(([fn]) => fn === 'mark_followup')[1].p_error, /AI tidak dapat dihubungi/);
+  const b = fakeDeps({ getSettings: async () => ({ ...SETTINGS, template: 't' }), sendWa: async () => { throw new Error('ECONNREFUSED'); } });
+  await F.runFollowups(b.deps);
+  assert.match(b.calls.rpc.find(([fn]) => fn === 'mark_followup')[1].p_error, /n8n.*ECONNREFUSED/);
+});
+
+// ---------- n8n: workflows/follow-up-order.json (hanya kirim) ----------
+const validasi = read('../workflows/snippets/validasi-kirim-follow-up.js');
+const cekKirim = (headers, body, env = { DASHBOARD_SEND_SECRET: 's3cret' }) => run(validasi, ['$input', '$env'], [{ first: () => ({ json: { headers, body } }) }, env])[0].json;
+
+test('workflow n8n hanya endpoint kirim (tanpa jadwal/AI)', () => {
+  assert.equal(fu.id, 'follow-up-order');
+  assert.ok(!fu.nodes.some((n) => /scheduleTrigger/.test(n.type)), 'tidak ada cron di n8n');
+  assert.ok(!fu.nodes.some((n) => n.type !== 'n8n-nodes-base.stickyNote' && /openrouter/i.test(JSON.stringify(n.parameters))), 'tidak ada panggilan AI di n8n');
+  assert.equal(node(fu, 'Validasi Kirim Follow Up').parameters.jsCode, validasi);
+  const wh = node(fu, 'Webhook Kirim Follow Up').parameters;
+  assert.equal(wh.path, 'followup/send');
+  assert.equal(wh.responseMode, 'responseNode');
+  assert.deepEqual(targets(fu, 'Webhook Kirim Follow Up'), ['Validasi Kirim Follow Up']);
+  assert.deepEqual(targets(fu, 'Boleh Kirim?', 0), ['Kirim Follow Up WA']);
+  assert.deepEqual(targets(fu, 'Boleh Kirim?', 1), ['Tolak Kirim Follow Up']);
+  assert.deepEqual(targets(fu, 'Kirim Follow Up WA'), ['Jawab Hasil Kirim']);
+  const n = node(fu, 'Kirim Follow Up WA');
+  assert.match(n.parameters.url, /WA_BUSINESS_PHONE_NUMBER_ID \|\| '1206698449192012'/);
+  assert.equal(n.credentials.whatsAppApi.name, 'WhatsApp account');
+  assert.equal(n.parameters.options.response.response.neverError, true);
+});
+
+test('validasi kirim: secret wajib, hanya text/template ke nomor valid', () => {
+  const text = F.buildPayload('6281200000001', 'Kak, masih jadi?', 'text', SETTINGS);
+  const ok = cekKirim({ 'x-dashboard-secret': 's3cret' }, { payload: text });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.payload, text);
+  const tpl = F.buildPayload('6281200000001', 'Masih jadi?', 'template', { ...SETTINGS, template: 'follow_up_order' });
+  assert.deepEqual(cekKirim({ 'x-dashboard-secret': 's3cret' }, { payload: tpl }).payload, tpl);
+  const salah = cekKirim({ 'x-dashboard-secret': 'x' }, { payload: text });
+  assert.equal(salah.ok, false);
+  assert.equal(salah.status, 401);
+  assert.equal(cekKirim({}, { payload: text }, {}).ok, false, 'secret kosong ditolak');
+  assert.equal(cekKirim({ 'x-dashboard-secret': 's3cret' }, { payload: { ...text, to: '0812 abc' } }).ok, false);
+  assert.equal(cekKirim({ 'x-dashboard-secret': 's3cret' }, { payload: { ...text, type: 'image' } }).ok, false);
 });
 
 let failed = 0;
 for (const [name, fn] of cases) {
-  try { fn(); console.log('ok  ', name); } catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
+  try { await fn(); console.log('ok  ', name); } catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
 }
 console.log(`\n${cases.length - failed}/${cases.length} lulus`);
 process.exit(failed ? 1 : 0);
