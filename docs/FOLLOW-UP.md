@@ -20,13 +20,13 @@ dashboard, dan di-follow up otomatis dengan pesan yang ditulis AI.
    **Sudah order**, **Tidak jadi**, **Salin draf** (bila pesan belum terkirim).
    Lead otomatis jadi "Sudah order" bila ada `bot.orders` untuk nomor itu setelah niat order pertama.
 3. **Cron** (workflow terpisah `workflows/follow-up-order.json`, id `follow-up-order`):
-   tiap jam di menit 5, hanya di jam `FOLLOWUP_HOURS`, ambil lead dari `rpc/followup_due`,
+   tiap jam di menit 5, hanya di jam kirim, ambil lead dari `rpc/followup_due`,
    minta OpenRouter menulis pesan (bahasa santai, panggil "kak", sebut produk yang diminta,
    satu pertanyaan ringan, tanpa harga/promo karangan, tanpa emoji kecuali sesekali 🙏🏻),
    kirim lewat nomor bisnis, lalu catat hasilnya di `rpc/mark_followup`.
 
 Lead **tidak** di-follow up otomatis bila: sudah ada order baru, ada tiket yang masih menunggu
-owner (yang perlu bergerak owner, bukan pelanggan), sudah `FOLLOWUP_MAX` kali, atau ditandai
+owner (yang perlu bergerak owner, bukan pelanggan), sudah mencapai batas follow up, atau ditandai
 selesai/tidak jadi. Percobaan yang gagal tidak diulang sebelum lewat N hari lagi.
 
 ## Pengaturan (menu Pengaturan di dashboard)
