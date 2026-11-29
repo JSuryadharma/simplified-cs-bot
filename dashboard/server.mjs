@@ -19,6 +19,55 @@ const LM_CHAT_MODEL = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3-super-1
 const N8N_OWNER_WEBHOOK_URL = process.env.N8N_OWNER_WEBHOOK_URL || '';
 const DASHBOARD_SEND_SECRET = process.env.DASHBOARD_SEND_SECRET || '';
 const TZ = process.env.TZ || 'Asia/Jakarta';
+// Tab Follow up (lead order yang belum di-follow up) dan tombol "Follow up sekarang"
+const N8N_FOLLOWUP_WEBHOOK_URL = process.env.N8N_FOLLOWUP_WEBHOOK_URL ||
+  (N8N_OWNER_WEBHOOK_URL ? N8N_OWNER_WEBHOOK_URL.replace(/owner\/command\/?$/, 'followup/run') : '');
+// Default pengaturan follow up dari .env; nilai dari menu Pengaturan (bot.settings 'followup') menang.
+const envHours = String(process.env.FOLLOWUP_HOURS || '9-19').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+const FOLLOWUP_DEFAULTS = {
+  enabled: !/^(false|0|off|no|tidak)$/i.test(String(process.env.FOLLOWUP_ENABLED || 'true')),
+  after_days: Number(process.env.FOLLOWUP_AFTER_DAYS || 3),
+  max: Number(process.env.FOLLOWUP_MAX || 1),
+  hours_start: envHours ? Number(envHours[1]) : 9,
+  hours_end: envHours ? Number(envHours[2]) : 19,
+  template: String(process.env.WA_FOLLOWUP_TEMPLATE || '').trim(),
+  template_lang: String(process.env.WA_FOLLOWUP_TEMPLATE_LANG || 'id').trim(),
+};
+const FOLLOWUP_KEYS = Object.keys(FOLLOWUP_DEFAULTS);
+
+async function followupSettings() {
+  const row = await callRpc('get_settings', { p_key: 'followup' });
+  const saved = row?.value && typeof row.value === 'object' ? row.value : {};
+  const effective = { ...FOLLOWUP_DEFAULTS };
+  for (const k of FOLLOWUP_KEYS) {
+    if (saved[k] !== undefined && saved[k] !== null && String(saved[k]).trim() !== '') effective[k] = saved[k];
+  }
+  return { settings: effective, saved, defaults: FOLLOWUP_DEFAULTS, updated_at: row?.updated_at || null };
+}
+
+// Validasi isian menu Pengaturan; mengembalikan { value } atau { error }
+function validateFollowupSettings(body) {
+  const v = {};
+  const num = (k, min, max, int) => {
+    if (body[k] === undefined || body[k] === null || String(body[k]).trim() === '') return null;
+    const n = Number(String(body[k]).replace(',', '.'));
+    if (!Number.isFinite(n) || n < min || n > max || (int && !Number.isInteger(n))) return `${k} harus angka ${min}-${max}`;
+    v[k] = n;
+    return null;
+  };
+  const errors = [
+    num('after_days', 0.01, 60, false), num('max', 0, 10, true), num('hours_start', 0, 23, true), num('hours_end', 1, 24, true),
+  ].filter(Boolean);
+  if (body.enabled !== undefined) v.enabled = body.enabled === true || body.enabled === 'true';
+  const template = String(body.template ?? '').trim();
+  if (template && !/^[a-z0-9_]{1,512}$/.test(template)) errors.push('Nama template hanya huruf kecil, angka, dan garis bawah (seperti di WhatsApp Manager)');
+  v.template = template;
+  const lang = String(body.template_lang ?? '').trim();
+  if (lang && !/^[a-z]{2,3}(_[A-Z]{2})?$/.test(lang)) errors.push('Kode bahasa template mis. id atau en_US');
+  v.template_lang = lang;
+  return errors.length ? { error: errors.join('. ') } : { value: v };
+}
+const LEAD_ACTIONS = new Set(['manual_followup', 'converted', 'closed', 'open']);
 // Impor knowledge: gambar disimpan ke storage n8n (bind mount), chat/dataset diproses webhook n8n.
 const N8N_IMPORT_WEBHOOK_URL = process.env.N8N_IMPORT_WEBHOOK_URL || '';
 const IMPORT_API_KEY = process.env.IMPORT_API_KEY || '';
@@ -146,6 +195,30 @@ async function ownerCommand(body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.message) data.message = data.error || `${res.status} ${res.statusText}`;
   return { status: res.status, data };
+}
+
+// Minta workflow follow-up-order mengirim follow up untuk satu lead sekarang.
+// Webhook n8n menjawab langsung (onReceived); hasilnya terlihat di daftar lead beberapa detik kemudian.
+async function triggerFollowup(leadId) {
+  if (!N8N_FOLLOWUP_WEBHOOK_URL || !DASHBOARD_SEND_SECRET) {
+    return { status: 503, data: { error: 'followup_endpoint_not_configured', message: 'Isi N8N_FOLLOWUP_WEBHOOK_URL (atau N8N_OWNER_WEBHOOK_URL) dan DASHBOARD_SEND_SECRET.' } };
+  }
+  let res;
+  try {
+    res = await fetch(N8N_FOLLOWUP_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-dashboard-secret': DASHBOARD_SEND_SECRET },
+      body: JSON.stringify({ lead_id: leadId }),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (err) {
+    return { status: 502, data: { error: 'n8n_unreachable', message: `Tidak dapat menghubungi n8n: ${err.message}` } };
+  }
+  if (res.status === 404) {
+    return { status: 502, data: { error: 'followup_workflow_inactive', message: 'Workflow follow up belum aktif di n8n (jalankan make import-followup).' } };
+  }
+  if (!res.ok) return { status: 502, data: { error: 'n8n_error', message: `n8n: ${res.status} ${res.statusText}` } };
+  return { status: 202, data: { accepted: true, message: 'Follow up sedang ditulis AI dan dikirim.' } };
 }
 
 function dayRange(dateStr) {
@@ -508,6 +581,40 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && /^\/api\/tickets\/[^/]+\/resend$/.test(path)) {
       const ticketId = path.split('/')[3];
       const result = await ownerCommand({ action: 'resend', ticket_id: ticketId });
+      return json(res, result.status, result.data);
+    }
+
+    // Lead order: pelanggan yang bilang mau order (bot.order_leads)
+    if (req.method === 'GET' && path === '/api/leads') {
+      const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
+      const [leads, cfg] = await Promise.all([callRpc('dashboard_leads', { p_scope: scope }), followupSettings()]);
+      const config = { ...cfg.settings, template_configured: Boolean(String(cfg.settings.template || '').trim()) };
+      return json(res, 200, { count: leads.length, config, leads });
+    }
+
+    // Menu Pengaturan: follow up order
+    if (req.method === 'GET' && path === '/api/settings/followup') {
+      return json(res, 200, await followupSettings());
+    }
+
+    if (req.method === 'PUT' && path === '/api/settings/followup') {
+      const checked = validateFollowupSettings(await readBody(req));
+      if (checked.error) return json(res, 400, { error: 'invalid_settings', message: checked.error });
+      await callRpc('dashboard_save_settings', { p_key: 'followup', p_value: checked.value });
+      return json(res, 200, await followupSettings());
+    }
+
+    if (req.method === 'POST' && /^\/api\/leads\/[0-9a-f-]{36}\/action$/i.test(path)) {
+      const leadId = path.split('/')[3];
+      const body = await readBody(req);
+      const action = String(body.action || '');
+      if (!LEAD_ACTIONS.has(action)) return json(res, 400, { error: 'invalid_action' });
+      const lead = await callRpc('dashboard_update_lead', { p_lead_id: leadId, p_action: action, p_note: body.note ? String(body.note).slice(0, 500) : null });
+      return json(res, 200, lead);
+    }
+
+    if (req.method === 'POST' && /^\/api\/leads\/[0-9a-f-]{36}\/followup$/i.test(path)) {
+      const result = await triggerFollowup(path.split('/')[3]);
       return json(res, result.status, result.data);
     }
 

@@ -221,6 +221,11 @@ compose, tanpa dependency eksternal). Di server, dashboard dilayani nginx di con
   (lihat di bawah). Tiket baru ditandai selesai dan Q&A disimpan ke knowledge setelah
   WhatsApp mengembalikan ID pesan; bila gagal, tiket tetap terbuka dan error ditampilkan.
   Tiket selesai punya tombol *Kirim ulang jawaban*.
+- **Follow up order** — pelanggan yang bilang mau order tetapi chatnya terhenti (tabel
+  `bot.order_leads`), dengan tombol follow up AI / tandai sudah dihubungi / sudah order /
+  tidak jadi. Workflow cron `workflows/follow-up-order.json` (`make import-followup`) mengirim
+  follow up yang ditulis AI setelah N hari (default 3). Hari, batas, jam kirim, dan template
+  diatur di tab **Pengaturan**. Lewat 24 jam WhatsApp butuh template. Detail: [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
 - **Ringkasan order per tanggal** — perbandingan order (judul item, pcs, tipe item,
   nilai) antara tanggal terpilih dan hari sebelumnya, plus *Ringkasan order oleh AI*
   (pengganti perintah WhatsApp `/pesanan`).

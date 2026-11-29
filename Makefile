@@ -1,4 +1,4 @@
-.PHONY: validate config up down restart ps logs import backup-workflow export-workflow doctor db-migrate db-init backup fix-perms
+.PHONY: validate config up down restart ps logs import import-followup backup-workflow export-workflow doctor db-migrate db-init backup fix-perms
 
 COMPOSE = docker compose --env-file .env
 # ID workflow di n8n (server: simplified-cs). Override: make export-workflow WORKFLOW_ID=...
@@ -49,6 +49,14 @@ backup-workflow:
 import: backup-workflow
 	$(COMPOSE) exec n8n n8n import:workflow --input=/$(WORKFLOW_FILE)
 	$(COMPOSE) exec n8n n8n publish:workflow --id=$(WORKFLOW_ID)
+	$(COMPOSE) restart n8n
+
+# Impor + publish workflow follow up order (cron, workflows/follow-up-order.json). Terpisah dari
+# `make import` supaya workflow utama tidak ikut ditimpa. Backup semua workflow dulu.
+FOLLOWUP_FILE = workflows/follow-up-order.json
+import-followup: backup-workflow
+	$(COMPOSE) exec n8n n8n import:workflow --input=/$(FOLLOWUP_FILE)
+	$(COMPOSE) exec n8n n8n publish:workflow --id=follow-up-order
 	$(COMPOSE) restart n8n
 
 # Ekspor workflow terbaru dari n8n ke workflows/wa-admin-lengkap.json (untuk di-commit).

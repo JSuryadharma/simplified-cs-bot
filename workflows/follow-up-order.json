@@ -1,0 +1,504 @@
+[
+  {
+    "id": "follow-up-order",
+    "name": "Follow Up Order Terhenti",
+    "active": false,
+    "versionId": "7d1f0c2e-3b4a-4c5d-8e6f-0a1b2c3d4e5f",
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {
+          "content": "# Follow up order yang terhenti\n\nPelanggan yang bilang mau order dicatat ke **bot.order_leads** oleh workflow utama (node *Siapkan Catat Lead*). Workflow ini mengirim follow up yang ditulis AI ke lead yang **tidak ada aktivitas selama N hari** (default 3).\n\n**Pengaturan** (hari, maks follow up, jam kirim, template) diubah di dashboard, menu *Pengaturan*; kosong = nilai .env.\n\n**Jadwal**: tiap jam (menit 5), hanya di jam kirim (default 9-19). Tombol *Follow up sekarang* di dashboard memanggil webhook `followup/run` (header x-dashboard-secret).\n\n**Tidak di-follow up**: sudah ada order baru, tiket masih menunggu owner, sudah mencapai batas follow up (default 1), ditandai selesai/tidak jadi di dashboard.\n\n**Aturan 24 jam WhatsApp**: lewat 24 jam sejak chat terakhir pelanggan hanya boleh pesan **template**. Isi nama template di menu Pengaturan (template disetujui Meta, body dengan satu variabel {{1}}, mis. `Halo kak, {{1}}`). Tanpa template, pesan tidak dikirim dan drafnya tampil di dashboard.\n\nDetail: docs/FOLLOW-UP.md",
+          "height": 520,
+          "width": 620,
+          "color": 5
+        },
+        "id": "00000000-0000-4000-8000-0000000fa001",
+        "name": "CATATAN - Follow Up Order",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          -720,
+          -80
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "hours",
+                "hoursInterval": 1,
+                "triggerAtMinute": 5
+              }
+            ]
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000000fa002",
+        "name": "Jadwal Follow Up",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "followup/run",
+          "responseMode": "onReceived",
+          "options": {}
+        },
+        "id": "00000000-0000-4000-8000-0000000fa003",
+        "name": "Webhook Follow Up Sekarang",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          256
+        ],
+        "webhookId": "5f0a3c55-6c1e-4d4b-9a51-f011a0c0f001"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{$env.DB_API_URL + \"/rpc/get_settings\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ p_key: 'followup' }) }}",
+          "options": {
+            "timeout": 10000,
+            "response": {
+              "response": {
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000000fa015",
+        "name": "DB Pengaturan Follow Up",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.4,
+        "position": [
+          256,
+          128
+        ],
+        "onError": "continueRegularOutput",
+        "notes": "Pengaturan dari menu Pengaturan dashboard (bot.settings 'followup'); kosong = env.",
+        "notesInFlow": true
+      },
+      {
+        "parameters": {
+          "jsCode": "// Siapkan Parameter Follow Up: dari jadwal (cron) atau tombol \"Follow up sekarang\" di dashboard.\n// Sumber kode untuk node Code \"Siapkan Parameter\" di workflows/follow-up-order.json\n// (tes: node tests/follow-up-order.test.mjs).\n//\n// Pengaturan diambil dari menu Pengaturan dashboard (tabel bot.settings key 'followup', dibaca\n// node \"DB Pengaturan Follow Up\" sebagai input node ini). Nilai yang kosong memakai env:\n//   enabled       FOLLOWUP_ENABLED     true   cron aktif (tombol dashboard tetap jalan)\n//   after_days    FOLLOWUP_AFTER_DAYS  3      follow up setelah N hari tanpa aktivitas (boleh desimal)\n//   max           FOLLOWUP_MAX         1      maksimal follow up per lead\n//   hours_start   FOLLOWUP_HOURS       9-19   jam kirim (zona GENERIC_TIMEZONE)\n//   hours_end\n//   batch         FOLLOWUP_BATCH       20     maksimal lead per jalan\n//   template      WA_FOLLOWUP_TEMPLATE        nama template WhatsApp (wajib untuk > 24 jam)\n//   template_lang WA_FOLLOWUP_TEMPLATE_LANG id\n\n// Item pemicu: webhook dashboard (headers + body) atau jadwal\nlet item = {};\ntry { item = $('Webhook Follow Up Sekarang').first().json || {}; } catch (e) { item = {}; }\n// Pengaturan dari dashboard (gagal baca DB -> pakai env)\nconst raw = $input.first().json || {};\nconst db = (raw && typeof raw.value === 'object' && raw.value) || {};\nconst getEnv = (key, fallback = '') => {\n  try { const v = $env[key]; return v === undefined || v === null || String(v).trim() === '' ? fallback : String(v).trim(); } catch (e) { return fallback; }\n};\nconst pilih = (key, envKey, fallback) => (db[key] !== undefined && db[key] !== null && String(db[key]).trim() !== '' ? String(db[key]).trim() : getEnv(envKey, fallback));\nconst angka = (v, d) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : d; };\nconst days = angka(pilih('after_days', 'FOLLOWUP_AFTER_DAYS', '3'), 3);\nconst max = Math.floor(angka(pilih('max', 'FOLLOWUP_MAX', '1'), 1));\nconst batch = Math.max(1, Math.floor(angka(pilih('batch', 'FOLLOWUP_BATCH', '20'), 20)));\nconst enabled = !/^(false|0|off|no|tidak)$/i.test(pilih('enabled', 'FOLLOWUP_ENABLED', 'true'));\nconst template = pilih('template', 'WA_FOLLOWUP_TEMPLATE', '');\nconst templateLang = pilih('template_lang', 'WA_FOLLOWUP_TEMPLATE_LANG', 'id');\nconst tz = getEnv('GENERIC_TIMEZONE', 'Asia/Jakarta');\nconst jam = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: tz }).format(new Date())) % 24;\nconst rentang = getEnv('FOLLOWUP_HOURS', '9-19').match(/^(\\d{1,2})\\s*-\\s*(\\d{1,2})$/);\nconst jamDb = (k) => (db[k] !== undefined && db[k] !== null && String(db[k]).trim() !== '' && Number.isInteger(Number(db[k])) ? Number(db[k]) : null);\nconst mulai = jamDb('hours_start') ?? (rentang ? Number(rentang[1]) : 9);\nconst selesai = jamDb('hours_end') ?? (rentang ? Number(rentang[2]) : 19);\nconst dalamJam = mulai <= selesai ? jam >= mulai && jam < selesai : jam >= mulai || jam < selesai;\n\nconst fromWebhook = Boolean(item.headers || item.body);\nlet run = false;\nlet reason = '';\nlet leadId = null;\nif (fromWebhook) {\n  const secret = getEnv('DASHBOARD_SEND_SECRET');\n  const given = String(item.headers?.['x-dashboard-secret'] || '');\n  leadId = String(item.body?.lead_id || '').trim();\n  if (!secret || given !== secret) reason = 'secret dashboard tidak cocok';\n  else if (!/^[0-9a-f-]{36}$/i.test(leadId)) reason = 'lead_id tidak valid';\n  else run = true;\n  if (!run) leadId = null;\n} else if (!enabled) {\n  reason = 'FOLLOWUP_ENABLED=false';\n} else if (!dalamJam) {\n  reason = 'di luar jam kirim ' + mulai + '-' + selesai + ' (sekarang jam ' + jam + ')';\n} else {\n  run = true;\n}\n\nreturn [{ json: { run, reason, source: fromWebhook ? 'dashboard' : 'jadwal', p_days: days, p_max: max, p_lead_id: leadId, p_limit: batch, template, template_lang: templateLang } }];\n"
+        },
+        "id": "00000000-0000-4000-8000-0000000fa004",
+        "name": "Siapkan Parameter",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          512,
+          128
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "00000000-0000-4000-8000-0000000fa105",
+                "leftValue": "={{ $json.run }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "00000000-0000-4000-8000-0000000fa005",
+        "name": "Boleh Jalan?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          768,
+          128
+        ]
+      },
+      {
+        "parameters": {},
+        "id": "00000000-0000-4000-8000-0000000fa006",
+        "name": "Lewati",
+        "type": "n8n-nodes-base.noOp",
+        "typeVersion": 1,
+        "position": [
+          1024,
+          320
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{$env.DB_API_URL + \"/rpc/followup_due\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ p_days: $json.p_days, p_max: $json.p_max, p_lead_id: $json.p_lead_id, p_limit: $json.p_limit }) }}",
+          "options": {
+            "timeout": 15000
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000000fa007",
+        "name": "DB Lead Jatuh Tempo",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.4,
+        "position": [
+          1024,
+          128
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// Siapkan Prompt Follow Up: satu item per lead dari rpc followup_due -> request OpenRouter yang\n// menulis pesan follow up order dengan bahasa natural (bukan template tetap).\n// Sumber kode untuk node Code \"Siapkan Prompt Follow Up\" di workflows/follow-up-order.json\n// (tempel ulang ke node itu kalau file ini diubah; tes: node tests/follow-up-order.test.mjs).\n//\n// Mode kirim (aturan WhatsApp Cloud API):\n// - text     : pelanggan chat dalam 24 jam terakhir -> pesan biasa boleh dikirim.\n// - template : lewat 24 jam -> hanya pesan template yang disetujui Meta. Nama template dari\n//              menu Pengaturan dashboard (atau env WA_FOLLOWUP_TEMPLATE); isi template punya satu variabel {{1}} = pesan dari AI,\n//              mis. \"Halo kak, {{1}}\" (lihat docs/FOLLOW-UP.md).\n// - none     : lewat 24 jam dan template belum diisi -> tidak dikirim; draf pesan disimpan di\n//              dashboard supaya owner bisa kirim manual.\n\nconst getEnv = (key, fallback = '') => {\n  try { const v = $env[key]; return v === undefined || v === null || String(v).trim() === '' ? fallback : String(v).trim(); } catch (e) { return fallback; }\n};\n// Nama template dari menu Pengaturan dashboard (lewat node \"Siapkan Parameter\"), atau env\nlet param = {};\ntry { param = $('Siapkan Parameter').first().json || {}; } catch (e) { param = {}; }\nconst template = String(param.template || getEnv('WA_FOLLOWUP_TEMPLATE')).trim();\nconst templateLang = String(param.template_lang || getEnv('WA_FOLLOWUP_TEMPLATE_LANG', 'id')).trim();\nconst tz = getEnv('GENERIC_TIMEZONE', 'Asia/Jakarta');\nconst jam = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: tz }).format(new Date())) % 24;\nconst waktu = jam < 11 ? 'pagi' : jam < 15 ? 'siang' : jam < 18 ? 'sore' : 'malam';\n\n// Respons PostgREST bisa satu array (satu item) atau sudah dipecah per lead oleh node HTTP\nconst leads = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (Array.isArray(j)) leads.push(...j);\n  else if (Array.isArray(j?.result)) leads.push(...j.result);\n  else if (j && j.lead_id) leads.push(j);\n}\n\nconst system = `Anda admin WhatsApp SaViOr (konveksi: kaos, jaket, hoodie, polo, kemeja, seragam, dll). Tugas: menulis SATU pesan follow up untuk pelanggan yang beberapa hari lalu bilang mau order tetapi percakapannya terhenti.\n\nATURAN:\n1. Bahasa Indonesia santai dan hangat seperti admin manusia, singkat (1-3 kalimat, maks 300 karakter). Panggil pelanggan \"kak\". Jangan menebak jenis kelamin atau usia dari nama.\n2. Sebut hal spesifik yang pelanggan inginkan (dari niat_order, konteks_order, chat_terakhir) supaya tidak terasa template. Jangan mengarang detail yang tidak ada di data.\n3. Akhiri dengan SATU pertanyaan ringan yang memudahkan pelanggan melanjutkan (mis. apakah masih jadi, sudah ada desain, butuh dibantu hitungkan, kapan dibutuhkan).\n4. Jangan menyebut harga, diskon, promo, stok, atau tenggat yang tidak ada di data. Jangan menekan atau terkesan memaksa. Jangan menyebut AI, sistem, atau otomatis.\n5. Tanpa emoji. Paling banyak satu 🙏🏻 di akhir, dan hanya kadang-kadang. Jangan pernah memakai 🤗.\n6. Satu paragraf tanpa baris baru, tanpa tanda kutip pembuka/penutup, tanpa placeholder seperti [nama].\n7. Bila follow_up_ke lebih dari 1, jangan mengulang kalimat follow_up_sebelumnya; buat lebih singkat dan beri ruang (mis. \"kalau belum sekarang juga tidak apa-apa\").\n8. Bila tanpa_sapaan = true, pesan akan ditempel setelah \"Halo kak,\" di template WhatsApp: JANGAN membuka dengan sapaan (halo/hai/pagi/siang kak), langsung ke isi. Bila tanpa_sapaan = false, buka dengan sapaan sesuai waktu (mis. \"${waktu} kak\").\n9. Output wajib JSON sesuai schema: {\"pesan\": \"...\"}.`;\n\nreturn leads.map((lead) => {\n  const mode = lead.within_24h ? 'text' : (template ? 'template' : 'none');\n  const nama = String(lead.customer_name || '').trim();\n  const hariIdle = lead.last_activity_at ? Math.max(1, Math.round((Date.now() - new Date(lead.last_activity_at)) / 86400000)) : null;\n  const payload = {\n    waktu,\n    tanpa_sapaan: mode === 'template',\n    nama_pelanggan: /^(pelanggan|customer)?\\s*\\d*$/i.test(nama) ? '' : nama,\n    niat_order: lead.intent_text || '',\n    konteks_order: lead.konteks_order || '',\n    chat_terakhir_pelanggan: lead.last_customer_text || '',\n    balasan_terakhir_admin: lead.last_bot_text || '',\n    hari_sejak_chat_terakhir: hariIdle,\n    follow_up_ke: Number(lead.followup_count || 0) + 1,\n    follow_up_sebelumnya: lead.followup_count ? (lead.last_followup_text || '') : ''\n  };\n  return { json: {\n    lead_id: lead.lead_id,\n    customer_phone: String(lead.customer_phone || '').replace(/\\D/g, ''),\n    customer_name: nama,\n    mode,\n    template,\n    template_lang: templateLang,\n    requestBody: {\n      temperature: 0.8,\n      max_tokens: 1500,\n      reasoning: { effort: 'low', exclude: true },\n      messages: [\n        { role: 'system', content: system },\n        { role: 'user', content: JSON.stringify(payload) }\n      ],\n      response_format: {\n        type: 'json_schema',\n        json_schema: {\n          name: 'pesan_follow_up',\n          strict: true,\n          schema: { type: 'object', additionalProperties: false, properties: { pesan: { type: 'string' } }, required: ['pesan'] }\n        }\n      }\n    }\n  } };\n});\n"
+        },
+        "id": "00000000-0000-4000-8000-0000000fa008",
+        "name": "Siapkan Prompt Follow Up",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1280,
+          128
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{($env.OPENROUTER_BASE_URL || \"https://openrouter.ai/api/v1\") + \"/chat/completions\"}}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Bearer {{$env.OPENROUTER_API_KEY}}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ ...$json.requestBody, model: $env.OPENROUTER_MODEL, ...(String($env.OPENROUTER_FALLBACK_MODELS || '').trim() ? { models: [$env.OPENROUTER_MODEL, ...String($env.OPENROUTER_FALLBACK_MODELS).split(',').map((m) => m.trim()).filter(Boolean)].slice(0, 3) } : {}) }) }}",
+          "options": {
+            "timeout": 60000,
+            "response": {
+              "response": {
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000000fa009",
+        "name": "LLM Tulis Follow Up",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.4,
+        "position": [
+          1536,
+          128
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 5000,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "jsCode": "// Rapikan Pesan Follow Up (mode \"Run Once for Each Item\"): ambil pesan dari jawaban OpenRouter,\n// bersihkan (emoji, baris baru, panjang), lalu siapkan payload WhatsApp (text atau template).\n// Sumber kode untuk node Code \"Rapikan Pesan Follow Up\" di workflows/follow-up-order.json\n// (tempel ulang ke node itu kalau file ini diubah; tes: node tests/follow-up-order.test.mjs).\n//\n// Output dipakai \"Siap Kirim?\" (send), \"Kirim Follow Up WA\" (whatsapp_payload) dan\n// \"DB Catat Follow Up\" (p_lead_id, p_text, p_sent, p_error).\n\nconst prep = $('Siapkan Prompt Follow Up').item.json;\nconst res = $json || {};\nconst getEnv = (key, fallback = '') => {\n  try { const v = $env[key]; return v === undefined || v === null || String(v).trim() === '' ? fallback : String(v).trim(); } catch (e) { return fallback; }\n};\n\nlet content = res.choices?.[0]?.message?.content || '';\nif (typeof content !== 'string') content = JSON.stringify(content);\ncontent = content.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();\nlet pesan = '';\ntry { pesan = String(JSON.parse(content).pesan || ''); } catch (e) { pesan = /^\\s*[{[]/.test(content) ? '' : content; }\nif (res.choices?.[0]?.finish_reason === 'length') pesan = '';\n\n// Satu 🙏🏻 di akhir boleh; emoji lain (termasuk 🤗) dibuang\nconst adaDoa = /🙏/u.test(pesan);\npesan = pesan\n  .replace(/[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{1F1E6}-\\u{1F1FF}\\u{FE0F}\\u{200D}]/gu, '')\n  .replace(/\\[[^\\]]*\\]|\\{\\{[^}]*\\}\\}/g, '')\n  .replace(/^[\"'“”]+|[\"'“”]+$/g, '')\n  .replace(/\\s+/g, ' ')\n  .trim();\nif (prep.mode === 'template') pesan = pesan.replace(/^(hal+o|hai|hi|pagi|siang|sore|malam|selamat\\s+\\w+)\\s+(kak|ka)\\b[\\s,.!]*/i, '').trim();\nconst MAX = 600;\nif (pesan.length > MAX) {\n  const potong = pesan.slice(0, MAX);\n  const akhir = Math.max(potong.lastIndexOf('. '), potong.lastIndexOf('? '), potong.lastIndexOf('! '));\n  pesan = (akhir > MAX * 0.5 ? potong.slice(0, akhir + 1) : potong).trim();\n}\nif (pesan && adaDoa) pesan = pesan.replace(/[.!]?$/, '') + ' 🙏🏻';\nif (pesan) pesan = pesan.charAt(0).toUpperCase() + pesan.slice(1);\n\nconst llmError = res.error ? String(res.error.message || res.error.code || JSON.stringify(res.error)).slice(0, 200) : '';\nlet error = '';\nif (!pesan) error = 'AI gagal menulis pesan follow up' + (llmError ? ': ' + llmError : '') + '. Akan dicoba lagi di jadwal berikutnya setelah jeda follow up.';\nelse if (prep.mode === 'none') error = 'Sudah lewat 24 jam sejak chat terakhir pelanggan, jadi WhatsApp hanya mengizinkan pesan template. Isi nama template di menu Pengaturan dashboard (lihat docs/FOLLOW-UP.md) atau kirim draf ini manual.';\nelse if (!prep.customer_phone) error = 'Nomor pelanggan kosong';\n\nconst lang = String(prep.template_lang || getEnv('WA_FOLLOWUP_TEMPLATE_LANG', 'id'));\nconst whatsapp_payload = prep.mode === 'template'\n  ? { messaging_product: 'whatsapp', recipient_type: 'individual', to: prep.customer_phone, type: 'template',\n      template: { name: prep.template, language: { code: lang }, components: [{ type: 'body', parameters: [{ type: 'text', text: pesan }] }] } }\n  : { messaging_product: 'whatsapp', recipient_type: 'individual', to: prep.customer_phone, type: 'text', text: { preview_url: false, body: pesan } };\n\nreturn { json: {\n  lead_id: prep.lead_id,\n  customer_phone: prep.customer_phone,\n  mode: prep.mode,\n  send: !error,\n  whatsapp_payload,\n  p_lead_id: prep.lead_id,\n  p_text: pesan,\n  p_sent: false,\n  p_error: error\n} };\n"
+        },
+        "id": "00000000-0000-4000-8000-0000000fa010",
+        "name": "Rapikan Pesan Follow Up",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1792,
+          128
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "00000000-0000-4000-8000-0000000fa111",
+                "leftValue": "={{ $json.send }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "00000000-0000-4000-8000-0000000fa011",
+        "name": "Siap Kirim?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          2048,
+          128
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ ($env.WA_OPTIONS_GRAPH_URL || 'https://graph.facebook.com') + '/' + ($env.WHATSAPP_GRAPH_VERSION || 'v23.0') + '/' + ($env.WA_BUSINESS_PHONE_NUMBER_ID || '1206698449192012') + '/messages' }}",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "whatsAppApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.whatsapp_payload) }}",
+          "options": {
+            "timeout": 30000,
+            "response": {
+              "response": {
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000000fa012",
+        "name": "Kirim Follow Up WA",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.4,
+        "position": [
+          2304,
+          0
+        ],
+        "credentials": {
+          "whatsAppApi": {
+            "id": "7ltaspK344P5D4ef",
+            "name": "WhatsApp account"
+          }
+        },
+        "onError": "continueRegularOutput",
+        "notes": "Nomor bisnis (WA_BUSINESS_PHONE_NUMBER_ID, default sama dengan workflow utama).",
+        "notesInFlow": true
+      },
+      {
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "jsCode": "// Hasil Kirim Follow Up (mode \"Run Once for Each Item\"): baca jawaban Graph API WhatsApp.\n// Sumber kode untuk node Code \"Hasil Kirim Follow Up\" di workflows/follow-up-order.json\n// (tes: node tests/follow-up-order.test.mjs).\n\nconst prev = $('Rapikan Pesan Follow Up').item.json;\nconst res = $json || {};\nconst messageId = res.messages?.[0]?.id || '';\nconst err = res.error || {};\nlet error = '';\nif (!messageId) {\n  const code = err.code || err.error_data?.details || '';\n  error = 'WhatsApp menolak pesan' + (code ? ' (kode ' + code + ')' : '') + ': ' + String(err.message || err.error_user_msg || JSON.stringify(res)).slice(0, 300);\n  // 131047 = lewat 24 jam (re-engagement), 132xxx = masalah template\n  if (Number(err.code) === 131047) error += ' Lewat 24 jam: perlu template WA_FOLLOWUP_TEMPLATE.';\n  else if (String(err.code || '').startsWith('132')) error += ' Cek nama/bahasa template dan jumlah variabelnya (harus satu {{1}}).';\n}\nreturn { json: { ...prev, p_sent: Boolean(messageId), p_error: error, provider_message_id: messageId } };\n"
+        },
+        "id": "00000000-0000-4000-8000-0000000fa013",
+        "name": "Hasil Kirim Follow Up",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2560,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{$env.DB_API_URL + \"/rpc/mark_followup\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ p_lead_id: $json.p_lead_id, p_text: $json.p_text, p_sent: $json.p_sent, p_error: $json.p_error || null }) }}",
+          "options": {
+            "timeout": 15000
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000000fa014",
+        "name": "DB Catat Follow Up",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.4,
+        "position": [
+          2816,
+          128
+        ],
+        "onError": "continueRegularOutput"
+      }
+    ],
+    "connections": {
+      "Jadwal Follow Up": {
+        "main": [
+          [
+            {
+              "node": "DB Pengaturan Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook Follow Up Sekarang": {
+        "main": [
+          [
+            {
+              "node": "DB Pengaturan Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "DB Pengaturan Follow Up": {
+        "main": [
+          [
+            {
+              "node": "Siapkan Parameter",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Siapkan Parameter": {
+        "main": [
+          [
+            {
+              "node": "Boleh Jalan?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Boleh Jalan?": {
+        "main": [
+          [
+            {
+              "node": "DB Lead Jatuh Tempo",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Lewati",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "DB Lead Jatuh Tempo": {
+        "main": [
+          [
+            {
+              "node": "Siapkan Prompt Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Siapkan Prompt Follow Up": {
+        "main": [
+          [
+            {
+              "node": "LLM Tulis Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "LLM Tulis Follow Up": {
+        "main": [
+          [
+            {
+              "node": "Rapikan Pesan Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Rapikan Pesan Follow Up": {
+        "main": [
+          [
+            {
+              "node": "Siap Kirim?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Siap Kirim?": {
+        "main": [
+          [
+            {
+              "node": "Kirim Follow Up WA",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "DB Catat Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Kirim Follow Up WA": {
+        "main": [
+          [
+            {
+              "node": "Hasil Kirim Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Hasil Kirim Follow Up": {
+        "main": [
+          [
+            {
+              "node": "DB Catat Follow Up",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "timezone": "Asia/Jakarta",
+      "saveDataErrorExecution": "all",
+      "saveDataSuccessExecution": "all",
+      "saveManualExecutions": true,
+      "callerPolicy": "workflowsFromSameOwner"
+    },
+    "staticData": null,
+    "meta": null,
+    "pinData": {},
+    "tags": []
+  }
+]

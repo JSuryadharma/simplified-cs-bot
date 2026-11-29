@@ -1,4 +1,5 @@
--- Skema bot Simplified CS Bot: hanya dua tabel, bot.tickets dan bot.orders.
+-- Skema bot Simplified CS Bot: bot.tickets, bot.orders, dan bot.order_leads (pelanggan yang
+-- bilang mau order, untuk follow up).
 -- Pelanggan dikenali dari nomor WhatsApp (customer_phone) yang disimpan langsung di
 -- kedua tabel. Riwayat chat, gaya owner, dan knowledge tidak disimpan di sini:
 -- knowledge ada di Qdrant, keputusan balas/eskalasi dibuat model AI di workflow.
@@ -64,6 +65,44 @@ CREATE TABLE IF NOT EXISTS bot.tickets (
 CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_active_per_customer
   ON bot.tickets (customer_phone) WHERE status IN ('waiting_owner', 'owner_replied');
 
+-- Pengaturan yang bisa diubah dari dashboard (menu Pengaturan). Satu baris per kelompok,
+-- mis. key 'followup'. Nilai yang kosong memakai default dari .env.
+CREATE TABLE IF NOT EXISTS bot.settings (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Pelanggan yang menyatakan mau order (lead). Dipakai untuk mendeteksi chat order yang belum
+-- di-follow up (dashboard tab "Follow up") dan oleh workflow cron follow-up-order.
+-- Satu lead aktif (open / followed_up) per pelanggan. Lead dianggap "converted" otomatis bila
+-- ada bot.orders untuk nomor itu setelah first_intent_at.
+CREATE TABLE IF NOT EXISTS bot.order_leads (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_phone text NOT NULL,
+  customer_name text,
+  status text NOT NULL DEFAULT 'open'
+    CHECK (status IN ('open', 'followed_up', 'converted', 'closed')),
+  intent_text text,                 -- pesan pelanggan pertama yang menunjukkan niat order
+  konteks_order text,               -- detail order yang sudah diketahui (dari AI), mis. "produk: kaos; model: V-neck"
+  last_customer_text text,
+  last_customer_at timestamptz,
+  last_bot_text text,
+  last_bot_at timestamptz,
+  followup_count integer NOT NULL DEFAULT 0,
+  followup_attempted_at timestamptz, -- percobaan follow up terakhir (berhasil atau gagal)
+  followed_up_at timestamptz,        -- follow up terakhir yang terkirim
+  last_followup_text text,           -- pesan follow up (juga draf bila gagal kirim)
+  last_error text,
+  owner_note text,
+  first_intent_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS order_leads_one_active_per_customer
+  ON bot.order_leads (customer_phone) WHERE status IN ('open', 'followed_up');
+CREATE INDEX IF NOT EXISTS order_leads_status_idx ON bot.order_leads (status, updated_at DESC);
+
 -- ---------------------------------------------------------------------------
 -- API untuk PostgREST (role n8n_bot)
 -- ---------------------------------------------------------------------------
@@ -117,6 +156,8 @@ DECLARE
   v_phone text := bot.normalize_phone(p_phone);
   v_ticket bot.tickets%ROWTYPE;
   v_orders jsonb;
+  v_lead bot.order_leads%ROWTYPE;
+  v_recent jsonb := '[]'::jsonb;
 BEGIN
   IF v_phone = '' OR coalesce(trim(p_text), '') = '' THEN
     RETURN jsonb_build_object('action', 'ignore', 'reason', 'empty_phone_or_text');
@@ -129,6 +170,18 @@ BEGIN
   SELECT coalesce(jsonb_agg(bot.order_json(o) ORDER BY o.updated_at DESC), '[]'::jsonb) INTO v_orders
   FROM (SELECT * FROM bot.orders WHERE customer_phone = v_phone ORDER BY updated_at DESC LIMIT 20) o;
 
+  -- Riwayat chat tidak disimpan. Bila pelanggan sedang membalas pesan follow up order,
+  -- kirim pesan follow up itu sebagai konteks supaya AI tahu apa yang ditanyakan.
+  SELECT * INTO v_lead FROM bot.order_leads
+  WHERE customer_phone = v_phone AND status = 'followed_up' AND last_followup_text IS NOT NULL
+    AND followed_up_at > now() - interval '14 days'
+  ORDER BY followed_up_at DESC LIMIT 1;
+  IF v_lead.id IS NOT NULL THEN
+    v_recent := jsonb_build_array(jsonb_build_object(
+      'sender', 'bot', 'type', 'follow_up_order', 'text', v_lead.last_followup_text,
+      'time', v_lead.followed_up_at, 'konteks_order', v_lead.konteks_order));
+  END IF;
+
   RETURN jsonb_build_object(
     'action', 'classify',
     'customer_id', v_phone,
@@ -136,7 +189,7 @@ BEGIN
     'customer_name', coalesce(nullif(trim(p_name), ''), 'Pelanggan'),
     'message_id', p_message_id,
     'message_text', trim(p_text),
-    'recent_messages', '[]'::jsonb,
+    'recent_messages', v_recent,
     'orders', v_orders,
     'open_ticket_id', v_ticket.id,
     'open_ticket_code', v_ticket.code,
@@ -469,6 +522,289 @@ AS $$
     ) ORDER BY day), '[]'::jsonb)
   )
   FROM day_stats
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Lead order & follow up
+-- ---------------------------------------------------------------------------
+
+-- Aktivitas terakhir sebuah lead: chat pelanggan/bot, percobaan follow up, atau balasan owner di tiket.
+CREATE OR REPLACE FUNCTION bot.lead_last_activity(l bot.order_leads)
+RETURNS timestamptz
+LANGUAGE sql
+STABLE
+SET search_path = bot, public
+AS $$
+  SELECT greatest(l.first_intent_at, l.last_customer_at, l.last_bot_at, l.followup_attempted_at,
+    (SELECT max(greatest(t.created_at, t.owner_replied_at, t.resolved_at)) FROM bot.tickets t WHERE t.customer_phone = l.customer_phone))
+$$;
+
+CREATE OR REPLACE FUNCTION bot.lead_json(l bot.order_leads)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SET search_path = bot, public
+AS $$
+  SELECT jsonb_build_object(
+    'lead_id', l.id,
+    'customer_phone', l.customer_phone,
+    'customer_name', coalesce(l.customer_name, 'Pelanggan'),
+    'status', l.status,
+    'intent_text', l.intent_text,
+    'konteks_order', l.konteks_order,
+    'last_customer_text', l.last_customer_text,
+    'last_customer_at', l.last_customer_at,
+    'last_bot_text', l.last_bot_text,
+    'last_bot_at', l.last_bot_at,
+    'followup_count', l.followup_count,
+    'followup_attempted_at', l.followup_attempted_at,
+    'followed_up_at', l.followed_up_at,
+    'last_followup_text', l.last_followup_text,
+    'last_error', l.last_error,
+    'owner_note', l.owner_note,
+    'first_intent_at', l.first_intent_at,
+    'updated_at', l.updated_at,
+    'last_activity_at', bot.lead_last_activity(l),
+    'within_24h', coalesce(l.last_customer_at > now() - interval '24 hours', false),
+    'open_ticket_code', (SELECT t.code FROM bot.tickets t WHERE t.customer_phone = l.customer_phone
+                           AND t.status IN ('waiting_owner', 'owner_replied') ORDER BY t.created_at DESC LIMIT 1),
+    'order_number', (SELECT o.order_number FROM bot.orders o WHERE o.customer_phone = l.customer_phone
+                       AND o.ordered_at >= l.first_intent_at ORDER BY o.ordered_at DESC LIMIT 1)
+  )
+$$;
+
+-- Lead yang sudah punya order setelah niat order pertama ditandai converted.
+CREATE OR REPLACE FUNCTION bot.mark_converted_leads()
+RETURNS integer
+LANGUAGE sql
+SET search_path = bot, public
+AS $$
+  WITH done AS (
+    UPDATE bot.order_leads l SET status = 'converted', updated_at = now()
+    WHERE l.status IN ('open', 'followed_up')
+      AND EXISTS (SELECT 1 FROM bot.orders o WHERE o.customer_phone = l.customer_phone AND o.ordered_at >= l.first_intent_at)
+    RETURNING 1
+  )
+  SELECT count(*)::integer FROM done
+$$;
+
+-- Dipanggil workflow utama setelah keputusan AI untuk setiap pesan pelanggan.
+-- Membuat lead bila pesan menunjukkan niat order; bila sudah ada lead aktif, catat chat terbaru.
+CREATE OR REPLACE FUNCTION bot_api.track_lead(
+  p_phone text,
+  p_name text,
+  p_text text,
+  p_order_intent boolean DEFAULT false,
+  p_bot_reply text DEFAULT NULL,
+  p_konteks text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_phone text := bot.normalize_phone(p_phone);
+  v_text text := nullif(trim(coalesce(p_text, '')), '');
+  v_reply text := nullif(trim(coalesce(p_bot_reply, '')), '');
+  v_konteks text := nullif(trim(coalesce(p_konteks, '')), '');
+  v_lead bot.order_leads%ROWTYPE;
+  v_created boolean := false;
+BEGIN
+  IF v_phone = '' THEN
+    RETURN jsonb_build_object('tracked', false, 'reason', 'empty_phone');
+  END IF;
+
+  SELECT * INTO v_lead FROM bot.order_leads
+  WHERE customer_phone = v_phone AND status IN ('open', 'followed_up')
+  ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
+
+  IF v_lead.id IS NULL THEN
+    IF NOT coalesce(p_order_intent, false) THEN
+      RETURN jsonb_build_object('tracked', false, 'reason', 'no_order_intent');
+    END IF;
+    INSERT INTO bot.order_leads(customer_phone, customer_name, intent_text, konteks_order,
+                                last_customer_text, last_customer_at, last_bot_text, last_bot_at)
+    VALUES (v_phone, nullif(trim(p_name), ''), v_text, v_konteks, v_text, now(), v_reply,
+            CASE WHEN v_reply IS NOT NULL THEN now() END)
+    RETURNING * INTO v_lead;
+    v_created := true;
+  ELSE
+    -- Pelanggan membalas (juga setelah follow up): lead kembali "open" dan jam idle mulai dari nol
+    UPDATE bot.order_leads SET
+      status = 'open',
+      customer_name = coalesce(nullif(trim(p_name), ''), customer_name),
+      intent_text = coalesce(intent_text, CASE WHEN p_order_intent THEN v_text END),
+      konteks_order = coalesce(v_konteks, konteks_order),
+      last_customer_text = coalesce(v_text, last_customer_text),
+      last_customer_at = now(),
+      last_bot_text = coalesce(v_reply, last_bot_text),
+      last_bot_at = CASE WHEN v_reply IS NOT NULL THEN now() ELSE last_bot_at END,
+      last_error = NULL,
+      updated_at = now()
+    WHERE id = v_lead.id
+    RETURNING * INTO v_lead;
+  END IF;
+
+  RETURN jsonb_build_object('tracked', true, 'created', v_created, 'lead_id', v_lead.id, 'status', v_lead.status);
+END
+$$;
+
+-- Lead yang jatuh tempo untuk follow up otomatis (workflow cron follow-up-order).
+-- Syarat: aktif, belum ada order baru, tidak ada tiket yang menunggu owner, follow up < p_max,
+-- dan tidak ada aktivitas selama p_days hari. p_lead_id = follow up satu lead sekarang (dari dashboard),
+-- tanpa syarat jumlah hari / jumlah follow up.
+CREATE OR REPLACE FUNCTION bot_api.followup_due(
+  p_days numeric DEFAULT 3,
+  p_max integer DEFAULT 1,
+  p_lead_id uuid DEFAULT NULL,
+  p_limit integer DEFAULT 20
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_result jsonb;
+BEGIN
+  PERFORM bot.mark_converted_leads();
+  SELECT coalesce(jsonb_agg(bot.lead_json(l) ORDER BY bot.lead_last_activity(l)), '[]'::jsonb) INTO v_result
+  FROM (
+    SELECT * FROM bot.order_leads l
+    WHERE l.status IN ('open', 'followed_up')
+      AND CASE WHEN p_lead_id IS NOT NULL THEN l.id = p_lead_id ELSE
+            l.followup_count < greatest(coalesce(p_max, 1), 0)
+            AND bot.lead_last_activity(l) <= now() - make_interval(secs => greatest(coalesce(p_days, 3), 0) * 86400)
+            AND NOT EXISTS (SELECT 1 FROM bot.tickets t WHERE t.customer_phone = l.customer_phone
+                              AND t.status IN ('waiting_owner', 'owner_replied'))
+          END
+    ORDER BY bot.lead_last_activity(l)
+    LIMIT greatest(coalesce(p_limit, 20), 1)
+  ) l;
+  RETURN v_result;
+END
+$$;
+
+-- Hasil satu percobaan follow up. Gagal pun dicatat (dengan draf pesannya) supaya owner bisa
+-- mengirim manual dan cron tidak mencoba lagi sebelum p_days hari berikutnya.
+CREATE OR REPLACE FUNCTION bot_api.mark_followup(
+  p_lead_id uuid,
+  p_text text,
+  p_sent boolean,
+  p_error text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_lead bot.order_leads%ROWTYPE;
+  v_text text := nullif(trim(coalesce(p_text, '')), '');
+BEGIN
+  UPDATE bot.order_leads SET
+    followup_attempted_at = now(),
+    last_followup_text = coalesce(v_text, last_followup_text),
+    status = CASE WHEN p_sent THEN 'followed_up' ELSE status END,
+    followup_count = followup_count + CASE WHEN p_sent THEN 1 ELSE 0 END,
+    followed_up_at = CASE WHEN p_sent THEN now() ELSE followed_up_at END,
+    last_bot_text = CASE WHEN p_sent THEN coalesce(v_text, last_bot_text) ELSE last_bot_text END,
+    last_bot_at = CASE WHEN p_sent THEN now() ELSE last_bot_at END,
+    last_error = CASE WHEN p_sent THEN NULL ELSE left(coalesce(nullif(trim(p_error), ''), 'gagal kirim'), 500) END,
+    updated_at = now()
+  WHERE id = p_lead_id
+  RETURNING * INTO v_lead;
+  IF v_lead.id IS NULL THEN
+    RAISE EXCEPTION 'lead_not_found';
+  END IF;
+  RETURN jsonb_build_object('lead_id', v_lead.id, 'status', v_lead.status, 'sent', p_sent,
+                            'followup_count', v_lead.followup_count, 'last_error', v_lead.last_error);
+END
+$$;
+
+-- Dashboard: daftar lead. p_scope 'active' (open + followed_up) atau 'all' (200 terbaru).
+CREATE OR REPLACE FUNCTION bot_api.dashboard_leads(p_scope text DEFAULT 'active')
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_result jsonb;
+BEGIN
+  PERFORM bot.mark_converted_leads();
+  SELECT coalesce(jsonb_agg(bot.lead_json(l) ORDER BY bot.lead_last_activity(l) DESC), '[]'::jsonb) INTO v_result
+  FROM (
+    SELECT * FROM bot.order_leads l
+    WHERE coalesce(p_scope, 'active') = 'all' OR l.status IN ('open', 'followed_up')
+    ORDER BY l.updated_at DESC
+    LIMIT 200
+  ) l;
+  RETURN v_result;
+END
+$$;
+
+-- Dashboard: tindakan owner pada lead.
+--   manual_followup = owner sudah menghubungi sendiri (jam idle mulai dari nol)
+--   converted / closed = selesai (sudah order / tidak jadi), open = buka lagi
+CREATE OR REPLACE FUNCTION bot_api.dashboard_update_lead(p_lead_id uuid, p_action text, p_note text DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_lead bot.order_leads%ROWTYPE;
+  v_note text := nullif(trim(coalesce(p_note, '')), '');
+BEGIN
+  IF p_action NOT IN ('manual_followup', 'converted', 'closed', 'open') THEN
+    RAISE EXCEPTION 'invalid_action';
+  END IF;
+  UPDATE bot.order_leads SET
+    status = CASE p_action WHEN 'manual_followup' THEN 'followed_up' ELSE p_action END,
+    followup_count = followup_count + CASE WHEN p_action = 'manual_followup' THEN 1 ELSE 0 END,
+    followed_up_at = CASE WHEN p_action = 'manual_followup' THEN now() ELSE followed_up_at END,
+    last_bot_at = CASE WHEN p_action = 'manual_followup' THEN now() ELSE last_bot_at END,
+    last_error = CASE WHEN p_action = 'manual_followup' THEN NULL ELSE last_error END,
+    owner_note = coalesce(v_note, owner_note),
+    updated_at = now()
+  WHERE id = p_lead_id
+  RETURNING * INTO v_lead;
+  IF v_lead.id IS NULL THEN
+    RAISE EXCEPTION 'lead_not_found';
+  END IF;
+  RETURN bot.lead_json(v_lead);
+END
+$$;
+
+-- Pengaturan dashboard: baca / simpan satu kelompok (nilai mentah; default .env digabung oleh pemakai).
+CREATE OR REPLACE FUNCTION bot_api.get_settings(p_key text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+  SELECT coalesce((SELECT jsonb_build_object('key', s.key, 'value', s.value, 'updated_at', s.updated_at)
+                   FROM bot.settings s WHERE s.key = p_key),
+                  jsonb_build_object('key', p_key, 'value', '{}'::jsonb, 'updated_at', NULL))
+$$;
+
+CREATE OR REPLACE FUNCTION bot_api.dashboard_save_settings(p_key text, p_value jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+BEGIN
+  IF coalesce(p_key, '') !~ '^[a-z_]{1,40}$' OR jsonb_typeof(p_value) <> 'object' THEN
+    RAISE EXCEPTION 'invalid_settings';
+  END IF;
+  INSERT INTO bot.settings(key, value, updated_at) VALUES (p_key, p_value, now())
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+  RETURN bot_api.get_settings(p_key);
+END
 $$;
 
 GRANT USAGE ON SCHEMA bot_api TO n8n_bot;
