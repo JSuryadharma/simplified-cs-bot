@@ -80,8 +80,8 @@
       { "reply_image": "samain kaya gini bisa?", "expect": { "reply": true, "ticket": false, "image": false, "not_matches": "kirim\\w*\\s+(file|gambar|foto|desain|referensi)|sudah ada desain" } } ] },
     { "id": "E8", "group": "E", "title": "Mau order setelah lihat contoh, pilih Seperti contoh tadi", "steps": [
       { "text": "ada contoh jaket varsity yang pernah dibuat kak?", "expect": { "reply": true, "image": ["jaket-varsity-custom", "jaket-varsity-angkatan-navy", "jaket-varsity-foto-produksi"], "ticket": false } },
-      { "text": "mau order kak", "expect": { "reply": true, "ticket": false } },
-      { "tap": "Seperti contoh tadi", "or_text": "yang seperti contoh tadi aja kak", "expect": { "reply": true, "ticket": false, "image": false, "not_matches": "kirim\\w*\\s+(file|gambar|foto|desain|referensi)|sudah ada desain" } } ] },
+      { "text": "mau order kak", "expect": { "reply": true, "ticket": false, "options": ["Seperti contoh tadi", "Sudah ada desain", "Butuh referensi"] } },
+      { "tap": "Seperti contoh tadi", "expect": { "reply": true, "ticket": false, "image": false, "not_matches": "kirim\\w*\\s+(file|gambar|foto|desain|referensi)|sudah ada desain" } } ] },
 
     { "id": "F1", "group": "F", "title": "Status pesanan dari data order", "seed_order": { "status": "produksi", "items": [{ "name": "Kaos sablon", "qty": 24 }], "subtotal": 1680000 }, "steps": [
       { "text": "kak pesanan saya sudah sampai mana ya?", "expect": { "reply": true, "ticket": false, "matches": "produksi" } } ] },

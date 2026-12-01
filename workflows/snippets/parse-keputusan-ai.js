@@ -157,6 +157,8 @@ let options = (Array.isArray(parsed.opsi) ? parsed.opsi : [])
   .map((o) => String(o || '').replace(/^\s*(\d+[.)]|[-*•])\s*/, '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim())
   .filter((o) => o && o.length <= 72);
 options = options.filter((o, i) => options.findIndex((x) => x.toLowerCase() === o.toLowerCase()) === i).slice(0, 10);
+// Langkah 23a ditanyakan tanpa tombol ("sudah ada desain atau butuh referensi?"): pasang opsi standarnya
+if (action === 'AUTO_REPLY' && options.length < 2 && /(sudah\s+(ada|punya)|punya)\s+desain/i.test(reply) && /referensi/i.test(reply) && /\?\s*$/.test(reply)) options = ['Sudah ada desain', 'Butuh referensi'];
 // Bertanya dengan opsi di alur order (bukan permintaan aset): kirim opsinya, jangan gambar
 if (selectedAsset && !assetOverride && options.length >= 2 && /\?\s*$/.test(reply) && (jenis === 'alur_order' || menjawabOpsi || !assetRequest.kind)) selectedAsset = null;
 if (!optionsOn || action !== 'AUTO_REPLY' || ticketFollowup || isGreeting || selectedAsset || options.length < 2) options = [];
@@ -211,6 +213,25 @@ if (gambarRef && action === 'AUTO_REPLY' && !pesanMedia && !ticketFollowup) {
       !/produk:/i.test(sisa) && produkGambar ? 'produk: ' + produkGambar : '', sisa].filter(Boolean).join('; ');
   }
 }
+// Aturan 36b: pelanggan hanya bilang mau order tidak lama setelah admin mengirim gambar contoh. Model kadang
+// memakai opsi 23a biasa; tombol "Seperti contoh tadi" selalu ditambahkan dan konteks mencatat gambarnya.
+const terakhirAdmin = gambarAdmin && gambarAdmin.terakhir;
+if (!gambarRef && terakhirAdmin && terakhirAdmin.asset_id && Number(terakhirAdmin.menit_lalu ?? 0) <= 1440 && action === 'AUTO_REPLY' &&
+    options.some((o) => /^sudah ada desain$/i.test(o)) && !options.some((o) => /contoh tadi/i.test(o))) {
+  options = ['Seperti contoh tadi', ...options];
+  const produkTerakhir = String(terakhirAdmin.produk || '').split('/').map((x) => x.trim()).filter(Boolean).join(' ');
+  if (!/contoh tadi:/i.test(konteksOrder)) konteksOrder = ['contoh tadi: ' + terakhirAdmin.asset_id,
+    !/produk:/i.test(konteksOrder) && produkTerakhir ? 'produk: ' + produkTerakhir : '', konteksOrder].filter(Boolean).join('; ');
+}
+// Format konteks desain seragam: "desain: contoh <asset_id>" (model kadang menulis "desain: <asset_id>" atau
+// "desain: gambar dari admin" walau gambar yang di-reply diketahui), supaya asset_id tidak hilang dari data lead
+for (const g of [gambarRef, gambarAdmin && gambarAdmin.terakhir]) {
+  if (!g || !g.asset_id) continue;
+  const id = String(g.asset_id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  konteksOrder = konteksOrder.replace(new RegExp('desain:\\s*(contoh\\s+)?' + id + '\\b', 'i'), 'desain: contoh ' + g.asset_id);
+}
+const idGambarRef = (gambarRef && gambarRef.asset_id) || (terakhirAdmin && terakhirAdmin.asset_id) || '';
+if (idGambarRef) konteksOrder = konteksOrder.replace(/desain:\s*(contoh\s+)?gambar\s+dari\s+admin/i, 'desain: contoh ' + idGambarRef);
 // Langkah 23f: produk, model, dan warna sudah diketahui tetapi model AI tidak memilih gambar: kirim contoh
 // produk yang sama yang paling mirip (warna disebut di deskripsi diutamakan)
 const kLower = konteksOrder.toLowerCase();

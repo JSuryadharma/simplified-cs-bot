@@ -150,6 +150,46 @@ test('Parse: pelanggan me-reply gambar lalu minta contoh lain, gambar lain tetap
   assert.equal(r.selected_asset?.asset_id, 'jaket-varsity-angkatan-navy');
 });
 
+test('Parse 36b: "mau order" setelah gambar contoh, model pakai opsi 23a biasa -> tombol "Seperti contoh tadi" ditambahkan', () => {
+  const r = parse({ reply: 'baik.. bisa kak. sudah ada desain atau butuh referensi?', opsi: ['Sudah ada desain', 'Butuh referensi'] },
+    { message: 'mau order kak', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
+  assert.deepEqual(r.options, ['Seperti contoh tadi', 'Sudah ada desain', 'Butuh referensi']);
+  assert.equal(r.konteks_order, 'contoh tadi: jaket-varsity-custom; produk: jaket varsity');
+  // gambar sudah lebih dari sehari: tidak ditambahkan
+  const lama = parse({ reply: 'bisa kak. sudah ada desain atau butuh referensi?', opsi: ['Sudah ada desain', 'Butuh referensi'] },
+    { message: 'mau order kak', gambar: { dikutip: null, terakhir: { ...GAMBAR, menit_lalu: 3000 }, pelanggan_membalas_pesan: false } });
+  assert.deepEqual(lama.options, ['Sudah ada desain', 'Butuh referensi']);
+  // tanpa gambar: alur lama
+  assert.deepEqual(parse({ reply: 'bisa kak. sudah ada desain atau butuh referensi?', opsi: ['Sudah ada desain', 'Butuh referensi'] }, { message: 'mau order kak', gambar: null }).options, ['Sudah ada desain', 'Butuh referensi']);
+});
+
+test('Parse: 23a ditanyakan tanpa tombol -> opsi standar dipasang (E3)', () => {
+  const r = parse({ reply: 'baik.. bisa kak. sudah ada desain atau butuh referensi?', opsi: [] }, { message: 'mau order kak', gambar: null });
+  assert.deepEqual(r.options, ['Sudah ada desain', 'Butuh referensi']);
+  assert.match(r.reply, /sudah ada desain atau butuh referensi\?/);
+  // dengan gambar contoh baru dikirim: tombol contoh juga muncul
+  const g = parse({ reply: 'bisa kak. sudah ada desain atau butuh referensi?', opsi: [] }, { message: 'mau order kak', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
+  assert.deepEqual(g.options, ['Seperti contoh tadi', 'Sudah ada desain', 'Butuh referensi']);
+});
+
+test('Parse: pilihan desain ditulis di teks tanpa opsi setelah gambar contoh -> tiga tombol', () => {
+  const r = parse({ reply: 'baik.. mau pakai contoh jaket varsity tadi, sudah punya desain sendiri, atau butuh referensi?', opsi: [] },
+    { message: 'oke kak saya mau order', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
+  assert.deepEqual(r.options, ['Seperti contoh tadi', 'Sudah ada desain', 'Butuh referensi']);
+  assert.match(r.konteks_order, /^contoh tadi: jaket-varsity-custom/);
+});
+
+test('Parse: konteks desain diseragamkan jadi "desain: contoh <asset_id>"', () => {
+  const quote = parse({ reply: 'baik.. desainnya bisa dibuat seperti contoh itu. bahan kain mau apa kak?', konteks_order: 'desain: gambar dari admin; produk: jaket; model: varsity' });
+  assert.equal(quote.konteks_order, 'desain: contoh jaket-varsity-custom; produk: jaket; model: varsity');
+  const ketik = parse({ reply: 'baik kak, bisa. bahan kainnya mau apa kak?', konteks_order: 'desain: jaket-varsity-custom; produk: jaket' },
+    { message: 'yang seperti contoh tadi aja kak', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
+  assert.equal(ketik.konteks_order, 'desain: contoh jaket-varsity-custom; produk: jaket');
+  const puji = parse({ reply: 'baik.. bahan jaketnya mau pakai apa kak?', konteks_order: 'desain: gambar dari admin; produk: jaket' },
+    { message: 'oke bagus, boleh saya order ya', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
+  assert.equal(puji.konteks_order, 'desain: contoh jaket-varsity-custom; produk: jaket');
+});
+
 test('wiring: konteks gambar dibaca sebelum AI, gagal tidak menghentikan alur', () => {
   assert.deepEqual(targets('Hasil Customer'), ['DB Konteks Gambar']);
   assert.deepEqual(targets('DB Konteks Gambar'), ['Gabung Konteks Gambar']);
