@@ -37,7 +37,7 @@ test('isi node "Siapkan Catat Lead" sama dengan snippet', () => {
 test('cabang lead adalah cabang samping Parse Keputusan AI; alur balasan tetap', () => {
   assert.deepEqual(targets(main, 'Parse Keputusan AI'), ['Perlu Tiket?', 'Siapkan Catat Lead']);
   assert.deepEqual(targets(main, 'Siapkan Catat Lead'), ['DB Catat Lead Order']);
-  assert.deepEqual(targets(main, 'DB Catat Lead Order'), []);
+  assert.deepEqual(targets(main, 'DB Catat Lead Order'), ['Siapkan Catat Order']); // lalu catat order (tests/order-chat.test.mjs)
   const http = node(main, 'DB Catat Lead Order');
   assert.match(http.parameters.url, /\/rpc\/track_lead/);
   assert.equal(http.parameters.options.response.response.neverError, true);

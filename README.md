@@ -233,6 +233,10 @@ compose, tanpa dependency eksternal). Di server, dashboard dilayani nginx di con
 - **Ringkasan order per tanggal** — perbandingan order (judul item, pcs, tipe item,
   nilai) antara tanggal terpilih dan hari sebelumnya, plus *Ringkasan order oleh AI*
   (pengganti perintah WhatsApp `/pesanan`).
+- **Order dari chat** — pesanan yang jumlah per ukurannya sudah disebut pelanggan (mis.
+  `S: 5 pcs, M: 3 pcs`) otomatis masuk tab Order (status *baru*), baik dijawab AI maupun owner;
+  balasan owner "akan kami proses ya orderannya" mengubahnya jadi *dikonfirmasi*.
+  Detail: [docs/ORDER-CHAT.md](docs/ORDER-CHAT.md).
 - **Total order bulan berjalan** — total order per tanggal, termasuk jumlah yang
   dikonfirmasi pelanggan (ada pesan pelanggan setelah order) dan nilai rupiahnya.
 

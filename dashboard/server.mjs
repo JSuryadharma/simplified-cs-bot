@@ -248,6 +248,9 @@ function summarizeOrders(orders) {
     if (typeof items === 'string') {
       try { items = JSON.parse(items); } catch { items = []; }
     }
+    // Order dari chat WhatsApp (WA-...): baris "Detail: ..." di notes (desain, produk, warna) ditampilkan sekali per order
+    const detail = (String(order.notes || '').match(/^Detail: (.*)$/m) || [])[1] || '';
+    let first = true;
     for (const item of Array.isArray(items) ? items : []) {
       const title = String(item?.name || order.order_number || 'Item');
       const pcs = Number(item?.qty || item?.pcs || 1);
@@ -263,7 +266,9 @@ function summarizeOrders(orders) {
         line_total: price * pcs,
         customer_name: order.customer_name,
         customer_phone: order.customer_phone,
+        detail: first ? detail : '',
       });
+      first = false;
       byType.set(type, (byType.get(type) || 0) + pcs);
     }
   }

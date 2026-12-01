@@ -923,6 +923,120 @@ BEGIN
 END
 $$;
 
+-- Pesanan lengkap dari chat WhatsApp -> bot.orders (tab Order di dashboard).
+-- Dipanggil workflow utama dari dua tempat:
+--   sumber 'ai'    : pesan pelanggan yang sudah memuat jumlah per ukuran (mis. "S: 5 pcs, M: 3"),
+--                    siapa pun yang kemudian membalas (AI atau owner);
+--   sumber 'owner' : owner membalas tiket (dashboard atau WA). Bila balasannya mengonfirmasi order
+--                    (p_konfirmasi, mis. "akan kami proses ya orderannya") status jadi 'dikonfirmasi'.
+-- p_items = [{"ukuran": "S", "qty": 5}, ...] (ukuran boleh kosong bila hanya total pcs).
+-- Nama item diambil dari konteks order (produk, model, warna) di p_konteks atau lead aktif.
+-- Satu order chat per pelanggan: order WA-... yang diubah dalam 3 hari terakhir diperbarui
+-- (revisi jumlah per ukuran tidak membuat order ganda); harga tetap 0 sampai owner mengisinya.
+CREATE OR REPLACE FUNCTION bot_api.catat_order_chat(
+  p_phone text,
+  p_name text DEFAULT NULL,
+  p_items jsonb DEFAULT '[]'::jsonb,
+  p_konteks text DEFAULT NULL,
+  p_text text DEFAULT NULL,
+  p_sumber text DEFAULT 'ai',
+  p_konfirmasi boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_phone text := bot.normalize_phone(p_phone);
+  v_lead bot.order_leads%ROWTYPE;
+  v_order bot.orders%ROWTYPE;
+  v_konteks text;
+  v_produk text;
+  v_nama text;
+  v_items jsonb;
+  v_notes text;
+  v_konfirmasi boolean := coalesce(p_konfirmasi, false);
+  v_sumber text := CASE WHEN p_sumber = 'owner' THEN 'owner' ELSE 'ai' END;
+  v_created boolean := false;
+BEGIN
+  IF v_phone = '' THEN
+    RETURN jsonb_build_object('saved', false, 'reason', 'empty_phone');
+  END IF;
+
+  SELECT * INTO v_lead FROM bot.order_leads WHERE customer_phone = v_phone
+  ORDER BY (status IN ('open', 'followed_up')) DESC, updated_at DESC LIMIT 1;
+  v_konteks := coalesce(nullif(trim(coalesce(p_konteks, '')), ''), nullif(trim(coalesce(v_lead.konteks_order, '')), ''));
+
+  -- Nama item dari konteks "produk: kaos; model: V-neck; warna: hitam"
+  v_produk := nullif(trim(substring(coalesce(v_konteks, '') FROM '(?i)produk\s*:\s*([^;|]+)')), '');
+  v_nama := nullif(concat_ws(' ', v_produk,
+    nullif(trim(substring(coalesce(v_konteks, '') FROM '(?i)model\s*:\s*([^;|]+)')), ''),
+    nullif(trim(substring(coalesce(v_konteks, '') FROM '(?i)warna\s*:\s*([^;|]+)')), '')), '');
+  v_nama := coalesce(v_nama, 'Pesanan WhatsApp');
+
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+           'name', v_nama || CASE WHEN u <> '' THEN ' (' || u || ')' ELSE '' END,
+           'size', u, 'qty', q, 'type', coalesce(lower(v_produk), 'custom'), 'price', 0) ORDER BY ord), '[]'::jsonb)
+  INTO v_items
+  FROM (
+    SELECT upper(trim(coalesce(e->>'ukuran', e->>'size', ''))) AS u,
+           CASE WHEN coalesce(e->>'qty', '') ~ '^\d{1,5}$' THEN (e->>'qty')::int END AS q, ord
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END)
+         WITH ORDINALITY AS t(e, ord)
+  ) x WHERE q > 0;
+
+  v_notes := left(concat_ws(E'\n',
+    'Dari chat WhatsApp (' || CASE WHEN v_sumber = 'owner' THEN 'balasan owner' ELSE 'AI' END || ')',
+    CASE WHEN v_konteks IS NOT NULL THEN 'Detail: ' || v_konteks END,
+    CASE WHEN nullif(trim(coalesce(p_text, '')), '') IS NOT NULL THEN 'Pesan: ' || left(trim(p_text), 300) END), 1000);
+
+  SELECT * INTO v_order FROM bot.orders
+  WHERE customer_phone = v_phone AND order_number LIKE 'WA-%'
+    AND status IN ('baru', 'dikonfirmasi') AND updated_at > now() - interval '3 days'
+  ORDER BY updated_at DESC LIMIT 1 FOR UPDATE;
+
+  IF jsonb_array_length(v_items) = 0 THEN
+    -- Tanpa jumlah: hanya konfirmasi owner atas order chat yang sudah tercatat
+    IF v_order.id IS NULL OR NOT v_konfirmasi THEN
+      RETURN jsonb_build_object('saved', false, 'reason', CASE WHEN v_order.id IS NULL THEN 'belum_ada_jumlah' ELSE 'tidak_ada_perubahan' END);
+    END IF;
+    UPDATE bot.orders SET status = 'dikonfirmasi', updated_at = now(),
+      notes = left(coalesce(notes, '') || E'\nDikonfirmasi owner: ' || left(trim(coalesce(p_text, '')), 200), 2000)
+    WHERE id = v_order.id RETURNING * INTO v_order;
+  ELSIF v_order.id IS NULL THEN
+    INSERT INTO bot.orders(order_number, customer_phone, customer_name, status, items, notes)
+    VALUES ('WA-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || upper(substr(md5(gen_random_uuid()::text), 1, 6)),
+            v_phone, coalesce(nullif(trim(coalesce(p_name, '')), ''), v_lead.customer_name),
+            CASE WHEN v_konfirmasi THEN 'dikonfirmasi' ELSE 'baru' END, v_items, v_notes)
+    RETURNING * INTO v_order;
+    v_created := true;
+  ELSE
+    -- Revisi: ukuran yang disebut diganti, ukuran lain tetap ("S jadi 6 ya" tidak menghapus M/L/XL).
+    -- Daftar tanpa ukuran (hanya total pcs) menggantikan semuanya.
+    IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_items) n WHERE n->>'size' = '') THEN
+      SELECT coalesce(jsonb_agg(o), '[]'::jsonb) || v_items INTO v_items
+      FROM jsonb_array_elements(v_order.items) o
+      WHERE coalesce(o->>'size', '') <> ''
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_items) n WHERE n->>'size' = o->>'size');
+      SELECT jsonb_agg(i ORDER BY coalesce(array_position(ARRAY['XXXS','XXS','XS','S','M','L','XL','XXL','2XL','XXXL','3XL','XXXXL','4XL','5XL','6XL'], i->>'size'), 99))
+      INTO v_items FROM jsonb_array_elements(v_items) i;
+    END IF;
+    UPDATE bot.orders SET
+      items = v_items,
+      customer_name = coalesce(nullif(trim(coalesce(p_name, '')), ''), customer_name),
+      status = CASE WHEN v_konfirmasi THEN 'dikonfirmasi' ELSE status END,
+      notes = left(v_notes || coalesce(substring(notes FROM E'\nDikonfirmasi owner:[^\n]*'), ''), 2000),
+      updated_at = now()
+    WHERE id = v_order.id RETURNING * INTO v_order;
+  END IF;
+
+  RETURN jsonb_build_object('saved', true, 'created', v_created, 'order_number', v_order.order_number,
+    'status', v_order.status, 'pcs', (SELECT coalesce(sum((i->>'qty')::int), 0) FROM jsonb_array_elements(v_order.items) i),
+    'items', v_order.items);
+END
+$$;
+
 -- Konteks gambar untuk pesan pelanggan: gambar admin yang di-reply (quote) pelanggan
 -- (p_context_id = context.id pesan WhatsApp) dan gambar terakhir yang admin kirim (maks 3 hari).
 CREATE OR REPLACE FUNCTION bot_api.media_context(p_phone text, p_context_id text DEFAULT NULL)

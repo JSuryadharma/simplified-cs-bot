@@ -1055,7 +1055,7 @@ function renderDay(container, data, title) {
     ? '<div class="table-scroll"><table><thead><tr><th>Order</th><th>Item</th><th class="num">Pcs</th><th>Tipe</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>' +
       data.rows.map((r) =>
         '<tr><td>' + esc(r.order_number) + '<div class="muted" style="font-size:11.5px">' + esc(r.customer_name || '') + '</div></td>' +
-        '<td>' + esc(r.title) + '</td><td class="num">' + fmt.format(r.pcs) + '</td><td>' + esc(r.type) + '</td>' +
+        '<td>' + esc(r.title) + (r.detail ? '<div class="muted" style="font-size:11.5px">' + esc(r.detail) + '</div>' : '') + '</td><td class="num">' + fmt.format(r.pcs) + '</td><td>' + esc(r.type) + '</td>' +
         '<td class="num">' + fmtRp(r.line_total) + '</td><td>' + esc(r.status) + '</td></tr>').join('') +
       '</tbody></table></div>'
     : '<div class="empty">Tidak ada order.</div>';

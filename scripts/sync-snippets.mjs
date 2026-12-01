@@ -9,6 +9,8 @@ export const SNIPPETS = {
   'siapkan-keputusan-ai.js': 'Siapkan Keputusan AI',
   'parse-keputusan-ai.js': 'Parse Keputusan AI',
   'catat-lead-order.js': 'Siapkan Catat Lead',
+  'catat-order-chat.js': 'Siapkan Catat Order',
+  'catat-order-owner.js': 'Siapkan Order dari Owner',
   'opsi-balasan.js': 'Siapkan Pesan Opsi',
   'pecah-balasan.js': 'Pecah Balasan',
   'hasil-balasan-owner-wa.js': 'Hasil Balasan Owner WA',
