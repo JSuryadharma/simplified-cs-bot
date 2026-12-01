@@ -222,7 +222,8 @@ function hardChecks(out, customerText, allowed, ownerMsgs, executions) {
   // K8
   // per balasan: chat beruntun dari satu keputusan AI dipecah per baris kosong oleh Pecah Balasan, jadi hitung per pesan masuk
   for (const group of (out.groups || [texts.join('\n')])) {
-    const q = (group.match(/\?/g) || []).length;
+    // Contoh pilihan di akhir pertanyaan ("Misalnya fleece, wol, atau kain lain?") bukan pertanyaan kedua
+    const q = (group.replace(/\b(misal(nya)?|contoh(nya)?|mis\.)\s[^?]*\?/gi, '').match(/\?/g) || []).length;
     if (q > 1) fails.push(`K8 ${q} pertanyaan dalam satu balasan`);
   }
   return fails;
