@@ -217,6 +217,8 @@ function hardChecks(out, customerText, allowed, ownerMsgs, executions) {
     const numbered = m.options.filter((o) => new RegExp(`^\\s*(\\d+[.)]|[-*•])\\s*${o.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'im').test(m.text));
     if (numbered.length) fails.push('K7 daftar opsi ditulis ulang di teks');
   }
+  // K9 chat tidak menggantung: setiap pesan pelanggan dapat balasan (teks/tombol/gambar)
+  if (!out.length) fails.push('K9 pelanggan tidak dibalas (chat menggantung)');
   // K8
   // per balasan: chat beruntun dari satu keputusan AI dipecah per baris kosong oleh Pecah Balasan, jadi hitung per pesan masuk
   for (const group of (out.groups || [texts.join('\n')])) {

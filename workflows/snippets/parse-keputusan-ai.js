@@ -1,6 +1,7 @@
 // Parse Keputusan AI: baca JSON keputusan LLM lalu terapkan pengaman (guardrail) sebelum dikirim:
 // AUTO_REPLY tanpa knowledge hanya untuk jenis tertentu, nominal rupiah harus dari knowledge/order,
-// aset gambar harus cocok, opsi dibersihkan, emoji 🤗 dibuang, komplain/janji cek membuka tiket.
+// aset gambar harus cocok, opsi dibersihkan, emoji 🤗 dibuang, komplain/janji cek membuka tiket,
+// eskalasi selalu dibalas dengan balasan penahan (chat tidak menggantung).
 // Sumber kode untuk node Code "Parse Keputusan AI" di workflows/wa-admin-lengkap.json
 // (tempel ulang dengan: node scripts/sync-snippets.mjs; uji: tests/scenarios).
 const ctx = $('Hasil Customer').first().json;
@@ -29,6 +30,12 @@ let reply = String(parsed.reply || '')
   .replace(/[ \t]+\n/g, '\n').replace(/\s{2,}/g, ' ').trim();
 // Tanggapan atas tiket yang masih menunggu owner: balas singkat, jangan eskalasi ulang.
 // Balasan tidak boleh memuat angka (harga/tanggal/jumlah) karena jawabannya belum ada dari owner.
+// Pesan pendek yang hanya menagih tiket terbuka ("jadi berapa kak?", "gimana kak?", "ditunggu ya") juga dianggap
+// tagihan walau model memilih ESCALATE, supaya tidak menambah pertanyaan dobel ke tiket owner
+const tagihPendek = String(ctx.message_text || '').trim().split(/\s+/).length <= 6 &&
+  /^(jadi|terus|trus|lalu|gimana|gmn|bagaimana|berapa|brp|udah|sudah|sdh|kapan|ditunggu|oke|ok|masih|belum|blm|halo|kak)\b/i.test(String(ctx.message_text || '').trim()) &&
+  !/\b(kaos|jaket|hoodie|polo|kemeja|topi|tote|lanyard|jersey|seragam|apron|alamat|minimal|bahan|ukuran|size)\b/i.test(String(ctx.message_text || ''));
+if (Boolean(ctx.open_ticket_code) && action === 'ESCALATE' && tagihPendek) { action = 'AUTO_REPLY'; parsed.followup_tiket_terbuka = true; reply = ''; }
 const ticketFollowup = Boolean(ctx.open_ticket_code) && parsed.followup_tiket_terbuka === true && action === 'AUTO_REPLY';
 if (ticketFollowup && (!reply || /\d/.test(reply))) {
   reply = 'Baik kak, pertanyaan sebelumnya masih kami cek dengan owner ya. Nanti segera kami kabari.';
@@ -199,6 +206,19 @@ if (action === 'AUTO_REPLY' && !selectedAsset && (jenis === 'alur_order' || /pro
 // Emoji 🤗 tidak pernah dikirim ke pelanggan (permintaan owner), walau model menuliskannya
 reply = reply.replace(/\s*🤗/gu, '').trim();
 
+// BALASAN PENAHAN: eskalasi tidak boleh membuat chat menggantung. Pelanggan langsung dapat balasan
+// singkat (teks tetap, bukan tulisan AI) sementara tiket menunggu jawaban owner di dashboard.
+// Matikan dengan WA_ESCALATE_HOLDING_REPLY=false.
+// AI gagal total tetapi pesannya hanya sapaan: balas sapaan biasa, tanpa tiket
+if (action === 'ESCALATE' && llmFailReason && sapaanMurni) { action = 'AUTO_REPLY'; reply = 'Halo kak, ada yang bisa kami bantu?'; }
+const penahanOn = !/^(false|0|off|no|tidak)$/i.test(String((() => { try { return $env.WA_ESCALATE_HOLDING_REPLY ?? ''; } catch (e) { return ''; } })()));
+const teksPelanggan = String(ctx.message_text || '');
+const replyPenahan = action !== 'ESCALATE' || !penahanOn ? ''
+  : pesanMedia ? 'Baik kak, sudah kami terima. Kami cek dulu ya, nanti segera dikabari.'
+  : /harga|biaya|berapa|price|ongkir|total|diskon|nego/i.test(teksPelanggan) ? 'Baik kak, untuk harganya kami hitungkan dulu ya. Nanti segera kami kabari.'
+  : tanyaPesananSendiri ? 'Baik kak, kami cek dulu pesanannya ya. Nanti segera kami kabari.'
+  : 'Baik kak, untuk yang ini kami cek dulu ya. Nanti segera kami kabari.';
+
 return [{ json: {
   action,
   confidence: Number(parsed.confidence || 0),
@@ -217,5 +237,6 @@ return [{ json: {
   konteks_order: konteksOrder.slice(0, 90),
   ticket_followup: ticketFollowup,
   jenis,
-  buka_tiket: bukaTiket
+  buka_tiket: bukaTiket,
+  reply_penahan: replyPenahan
 } }];
