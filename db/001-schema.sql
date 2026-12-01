@@ -1,5 +1,6 @@
--- Skema bot Simplified CS Bot: bot.tickets, bot.orders, dan bot.order_leads (percakapan yang
--- menggantung: order belum lanjut atau pertanyaan belum dijawab, untuk follow up).
+-- Skema bot Simplified CS Bot: bot.tickets, bot.orders, bot.order_leads (percakapan yang
+-- menggantung: order belum lanjut atau pertanyaan belum dijawab, untuk follow up), dan
+-- bot.sent_media (gambar yang dikirim admin, untuk mengenali gambar yang di-reply pelanggan).
 -- Pelanggan dikenali dari nomor WhatsApp (customer_phone) yang disimpan langsung di
 -- kedua tabel. Riwayat chat, gaya owner, dan knowledge tidak disimpan di sini:
 -- knowledge ada di Qdrant, keputusan balas/eskalasi dibuat model AI di workflow.
@@ -105,6 +106,22 @@ ALTER TABLE bot.order_leads ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAUL
 CREATE UNIQUE INDEX IF NOT EXISTS order_leads_one_active_per_customer
   ON bot.order_leads (customer_phone) WHERE status IN ('open', 'followed_up');
 CREATE INDEX IF NOT EXISTS order_leads_status_idx ON bot.order_leads (status, updated_at DESC);
+
+-- Gambar yang dikirim admin ke pelanggan (aset knowledge dari bot, atau gambar balasan owner).
+-- Bukan riwayat chat: hanya id pesan WhatsApp + aset/caption, supaya saat pelanggan me-reply (quote)
+-- gambar itu atau bilang "samain kaya gini", bot tahu gambar mana yang dimaksud sebagai referensi desain.
+CREATE TABLE IF NOT EXISTS bot.sent_media (
+  wa_message_id text PRIMARY KEY,   -- id pesan WhatsApp (wamid) dari respons kirim gambar
+  customer_phone text NOT NULL,
+  sender text NOT NULL DEFAULT 'bot' CHECK (sender IN ('bot', 'owner')),
+  asset_id text,
+  asset_path text,
+  caption text,
+  description text,
+  produk text,
+  sent_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sent_media_phone_idx ON bot.sent_media (customer_phone, sent_at DESC);
 
 -- ---------------------------------------------------------------------------
 -- API untuk PostgREST (role n8n_bot)
@@ -869,6 +886,66 @@ BEGIN
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
   RETURN bot_api.get_settings(p_key);
 END
+$$;
+
+-- Catat gambar yang baru dikirim ke pelanggan (dipanggil workflow setelah node kirim gambar).
+-- Data lebih dari 30 hari dibuang.
+CREATE OR REPLACE FUNCTION bot_api.record_sent_media(
+  p_phone text,
+  p_wa_message_id text DEFAULT NULL,
+  p_sender text DEFAULT 'bot',
+  p_asset_id text DEFAULT NULL,
+  p_asset_path text DEFAULT NULL,
+  p_caption text DEFAULT NULL,
+  p_description text DEFAULT NULL,
+  p_produk text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_phone text := bot.normalize_phone(p_phone);
+  v_id text := coalesce(nullif(trim(coalesce(p_wa_message_id, '')), ''), 'tanpa-id-' || gen_random_uuid());
+BEGIN
+  IF v_phone = '' THEN
+    RETURN jsonb_build_object('recorded', false, 'reason', 'empty_phone');
+  END IF;
+  INSERT INTO bot.sent_media(wa_message_id, customer_phone, sender, asset_id, asset_path, caption, description, produk)
+  VALUES (v_id, v_phone, CASE WHEN p_sender = 'owner' THEN 'owner' ELSE 'bot' END,
+          nullif(trim(coalesce(p_asset_id, '')), ''), nullif(trim(coalesce(p_asset_path, '')), ''),
+          left(nullif(trim(coalesce(p_caption, '')), ''), 1024), left(nullif(trim(coalesce(p_description, '')), ''), 1024),
+          nullif(trim(coalesce(p_produk, '')), ''))
+  ON CONFLICT (wa_message_id) DO NOTHING;
+  DELETE FROM bot.sent_media WHERE sent_at < now() - interval '30 days';
+  RETURN jsonb_build_object('recorded', true, 'wa_message_id', v_id);
+END
+$$;
+
+-- Konteks gambar untuk pesan pelanggan: gambar admin yang di-reply (quote) pelanggan
+-- (p_context_id = context.id pesan WhatsApp) dan gambar terakhir yang admin kirim (maks 3 hari).
+CREATE OR REPLACE FUNCTION bot_api.media_context(p_phone text, p_context_id text DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+  WITH m AS (
+    SELECT * FROM bot.sent_media WHERE customer_phone = bot.normalize_phone(p_phone)
+  ), j AS (
+    SELECT m.wa_message_id, jsonb_build_object('pengirim', CASE WHEN m.sender = 'owner' THEN 'owner' ELSE 'admin' END,
+      'asset_id', coalesce(m.asset_id, ''), 'asset_path', coalesce(m.asset_path, ''), 'caption', coalesce(m.caption, ''),
+      'deskripsi', coalesce(m.description, ''), 'produk', coalesce(m.produk, ''),
+      'menit_lalu', floor(extract(epoch FROM now() - m.sent_at) / 60)::int) AS g, m.sent_at
+    FROM m
+  )
+  SELECT jsonb_build_object(
+    'membalas_pesan', nullif(trim(coalesce(p_context_id, '')), '') IS NOT NULL,
+    'gambar_dikutip', (SELECT g FROM j WHERE j.wa_message_id = nullif(trim(coalesce(p_context_id, '')), '')),
+    'gambar_terakhir', (SELECT g FROM j WHERE j.sent_at > now() - interval '3 days' ORDER BY j.sent_at DESC LIMIT 1)
+  )
 $$;
 
 GRANT USAGE ON SCHEMA bot_api TO n8n_bot;

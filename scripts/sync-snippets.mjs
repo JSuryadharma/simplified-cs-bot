@@ -15,6 +15,7 @@ export const SNIPPETS = {
   'siapkan-balasan-owner-wa.js': 'Siapkan Balasan Owner WA',
   'siapkan-kirim-jawaban.js': 'Siapkan Kirim Jawaban',
   'validasi-perintah-owner.js': 'Validasi Perintah Owner',
+  'gabung-konteks-gambar.js': 'Gabung Konteks Gambar',
 };
 
 const file = path.join(projectRoot, 'workflows/wa-admin-lengkap.json');

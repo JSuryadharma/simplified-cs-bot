@@ -17,11 +17,15 @@ sini: bot memakai database milik aplikasi web SaViOr (`../GitHub/savior-app/comp
 container `savior-postgres`). Skema bot (`bot`, `bot_api`, `n8n_internal`) disimpan di
 database `savior`, dimiliki role `wa_admin`.
 
-Data bot hanya dua tabel (`db/001-schema.sql`):
+Data bot (`db/001-schema.sql`):
 
 - `bot.tickets`: pertanyaan yang dieskalasi ke owner (nomor & nama pelanggan, pertanyaan,
   jawaban owner, status `waiting_owner` → `owner_replied` → `resolved`).
 - `bot.orders`: order pelanggan (nomor & nama pelanggan, item, total, resi, status).
+- `bot.order_leads`: chat order/pertanyaan yang menggantung (untuk tab Follow up).
+- `bot.sent_media`: gambar yang dikirim admin (aset knowledge dari bot atau gambar balasan owner) beserta id
+  pesan WhatsApp-nya, supaya saat pelanggan me-reply gambar itu ("samain kaya gini bisa?") bot tahu gambar
+  mana yang dimaksud. Bukan riwayat chat; data lebih dari 30 hari dibuang.
 
 Keputusan balas/eskalasi dibuat model AI di workflow; database hanya membuka tiket saat
 model memilih eskalasi (`bot_api.open_ticket`). Knowledge disimpan di Qdrant saja, dan
