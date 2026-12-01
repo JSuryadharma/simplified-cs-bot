@@ -1,24 +1,66 @@
-# Instance n8n sandbox untuk uji percakapan. Dipakai bersama compose.yaml:
+# Instance n8n sandbox untuk uji percakapan (tests/scenarios). Dipakai bersama compose.yaml:
 #   docker compose --env-file .env -f compose.yaml -f tests/sandbox/compose.test.yaml up -d --no-deps n8n-test
 #
-# - data n8n disalin ke tests/sandbox/n8n_data (bukan ./n8n_data milik instance live)
+# - data n8n baru (database di db-test, file di tests/sandbox/n8n_data; bukan salinan ./n8n_data live:
+#   tanpa credential WhatsApp);
+#   hanya folder storage (aset gambar knowledge) yang disalin
 # - webhook hanya di 127.0.0.1:5679, tidak lewat ngrok
-# - node WhatsApp pada workflow sandbox diganti HTTP ke mock-whatsapp,
-#   jadi tidak ada pesan yang keluar ke Meta
+# - node WhatsApp pada workflow sandbox diganti HTTP ke mock-whatsapp, jadi tidak ada pesan ke Meta
+# - endpoint owner/command menunjuk ke sandbox sendiri, bukan ke n8n live
+# - database bot terpisah (db-test + db-api-test di 127.0.0.1:3012, skema dari db/001-schema.sql):
+#   tiket/lead/order uji tidak masuk ke database SaViOr dan tidak muncul di dashboard live
 services:
+  db-test:
+    image: postgres:14.23-alpine3.24
+    restart: "no"
+    environment:
+      POSTGRES_PASSWORD: sandbox
+    volumes:
+      - ./tests/sandbox/db-test-init.sql:/docker-entrypoint-initdb.d/000-n8n.sql:ro
+      - ./db/001-schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres && psql -U postgres -Atc \"select 1 from pg_proc where proname='receive_customer'\" | grep -q 1"]
+      interval: 3s
+      retries: 30
+
+  db-api-test:
+    image: postgrest/postgrest:v14.12
+    restart: "no"
+    depends_on: { db-test: { condition: service_healthy } }
+    environment:
+      PGRST_DB_URI: postgres://postgres:sandbox@db-test:5432/postgres
+      PGRST_DB_SCHEMAS: bot_api
+      PGRST_DB_ANON_ROLE: n8n_bot
+      PGRST_ADMIN_SERVER_PORT: "3001"
+      PGRST_ADMIN_SERVER_HOST: localhost
+    ports:
+      - "127.0.0.1:3012:3000"
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 3s
+      retries: 30
+
   n8n-test:
     extends: { file: compose.yaml, service: n8n }
     restart: "no"
-    depends_on: !reset {}
+    depends_on: !override
+      db-api-test: { condition: service_healthy }
     environment:
       WEBHOOK_URL: http://localhost:5679/
       N8N_HOST: localhost
-      # Uji model OpenRouter: SANDBOX_LLM=openrouter SANDBOX_OPENROUTER_MODEL=...
-      OPENROUTER_MODEL: ${SANDBOX_OPENROUTER_MODEL:-${OPENROUTER_MODEL:-openai/gpt-4.1-mini}}
-      QDRANT_COLLECTION: ${SANDBOX_QDRANT_COLLECTION:-${QDRANT_COLLECTION:-wa_knowledge}}
-      QDRANT_SCORE_THRESHOLD: ${SANDBOX_QDRANT_SCORE_THRESHOLD:-${QDRANT_SCORE_THRESHOLD:-0.72}}
-      # Database dipakai bersama instance live: impor knowledge sandbox tidak menulis ke bot.knowledge_items
-      KNOWLEDGE_DB_SYNC: ${SANDBOX_KNOWLEDGE_DB_SYNC:-false}
+      N8N_OWNER_WEBHOOK_URL: http://n8n-test:5678/webhook/owner/command
+      WA_OPTIONS_GRAPH_URL: http://mock-whatsapp:8080
+      N8N_SSRF_ALLOWED_HOSTNAMES: qdrant,db-api-test,mock-whatsapp,openrouter.ai,n8n-test
+      DB_API_URL: http://db-api-test:3000
+      # Data n8n sandbox (workflow, eksekusi) di Postgres db-test: harness membaca eksekusi lewat psql
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: db-test
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: postgres
+      DB_POSTGRESDB_PASSWORD: sandbox
+      OPENROUTER_MODEL: ${SANDBOX_OPENROUTER_MODEL:-nvidia/nemotron-3-super-120b-a12b}  # sama dengan n8n live
+      QDRANT_COLLECTION: ${SANDBOX_QDRANT_COLLECTION:-${QDRANT_COLLECTION:-wa_knowledge_openrouter}}
+      QDRANT_SCORE_THRESHOLD: ${SANDBOX_QDRANT_SCORE_THRESHOLD:-${QDRANT_SCORE_THRESHOLD:-0.55}}
     ports: !override
       - "127.0.0.1:5679:5678"
     volumes: !override

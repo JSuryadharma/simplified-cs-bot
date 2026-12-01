@@ -1,49 +1,21 @@
-// Ambil workflow live dari instance n8n (read-only export), lalu buat salinan
-// sandbox: setiap node WhatsApp (yang memanggil graph.facebook.com) diganti
-// HTTP Request ke mock-whatsapp dengan nama node yang sama, sehingga koneksi
-// dan referensi $('...') tetap berlaku. Workflow live tidak diubah.
-import { execFileSync } from 'node:child_process';
+// Buat salinan sandbox dari workflow utama (default: workflows/wa-admin-lengkap.json, file di repo,
+// bukan export instance live). Setiap node WhatsApp (graph.facebook.com) diganti HTTP Request ke
+// mock-whatsapp dengan nama node yang sama, sehingga koneksi dan referensi $('...') tetap berlaku.
+// Semua credential dibuang: instance sandbox memang tidak punya token WhatsApp sama sekali.
+//
+//   node tests/sandbox/build-test-workflow.mjs [workflow.json]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
-const workflowId = process.argv[2] || 'WaAdm1nLengkap26';
+const source = path.resolve(root, process.argv[2] || 'workflows/wa-admin-lengkap.json');
 const out = path.join(here, 'wa-admin-sandbox.json');
 
-const compose = ['compose', '--env-file', '.env'];
-execFileSync('docker', [...compose, 'exec', '-T', 'n8n', 'n8n', 'export:workflow', `--id=${workflowId}`, '--output=/tmp/wa-sandbox-export.json'], { cwd: root, stdio: 'ignore' });
-const exported = JSON.parse(execFileSync('docker', [...compose, 'exec', '-T', 'n8n', 'cat', '/tmp/wa-sandbox-export.json'], { cwd: root }).toString());
-let workflow = Array.isArray(exported) ? exported[0] : exported;
-
-// SANDBOX_FIXES=1: terapkan scripts/apply-chatbot-fixes.mjs sebelum node WhatsApp diganti ke mock
-if (process.env.SANDBOX_FIXES === '1') {
-  const tmp = path.join(here, 'wa-admin-fixed.tmp.json');
-  fs.writeFileSync(tmp, JSON.stringify(workflow));
-  execFileSync('node', [path.join(root, 'scripts/apply-chatbot-fixes.mjs'), tmp, tmp], { stdio: 'inherit' });
-  workflow = JSON.parse(fs.readFileSync(tmp, 'utf8'));
-  fs.rmSync(tmp);
-}
-
-// SANDBOX_FIX_SCRIPTS="scripts/a.mjs,scripts/b.mjs": jalankan skrip perbaikan tambahan (input.json output.json)
-for (const script of (process.env.SANDBOX_FIX_SCRIPTS || '').split(',').filter(Boolean)) {
-  const tmp = path.join(here, 'wa-admin-fixed.tmp.json');
-  fs.writeFileSync(tmp, JSON.stringify(workflow));
-  execFileSync('node', [path.join(root, script), tmp, tmp], { stdio: 'inherit' });
-  const fixed = JSON.parse(fs.readFileSync(tmp, 'utf8'));
-  workflow = Array.isArray(fixed) ? fixed[0] : fixed;
-  fs.rmSync(tmp);
-}
-
-// SANDBOX_RPC_SUFFIX=_next: panggil versi uji fungsi DB (mis. /rpc/apply_decision_next) agar
-// fungsi live tidak berubah selama pengujian (database dipakai bersama dengan instance live).
-if (process.env.SANDBOX_RPC_SUFFIX) {
-  for (const node of workflow.nodes) {
-    if (typeof node.parameters?.url !== 'string') continue;
-    node.parameters.url = node.parameters.url.replace(/\/rpc\/(receive_customer|apply_decision)(?=")/, `/rpc/$1${process.env.SANDBOX_RPC_SUFFIX}`);
-  }
-}
+const raw = JSON.parse(fs.readFileSync(source, 'utf8'));
+const workflow = Array.isArray(raw) ? raw[0] : raw;
+const MOCK = 'http://mock-whatsapp:8080';
 
 const inner = (expr, fallback = "''") => {
   const s = String(expr ?? '').trim();
@@ -54,10 +26,18 @@ const inner = (expr, fallback = "''") => {
 
 let replaced = 0;
 workflow.nodes = workflow.nodes.map((node) => {
+  delete node.credentials;
+  if (node.type === 'n8n-nodes-base.httpRequest' && /graph\.facebook\.com|WA_OPTIONS_GRAPH_URL/.test(String(node.parameters?.url))) {
+    // Kirim Balasan dengan Opsi: HTTP ke Graph API -> mock, tanpa credential
+    const p = { ...node.parameters };
+    delete p.authentication; delete p.nodeCredentialType;
+    p.url = `={{ "${MOCK}/" + ($env.WHATSAPP_GRAPH_VERSION || "v23.0") + "/sandbox/messages" }}`;
+    replaced += 1;
+    return { ...node, parameters: p };
+  }
   if (node.type !== 'n8n-nodes-base.whatsApp') return node;
   replaced += 1;
   const p = node.parameters || {};
-  const phoneId = p.phoneNumberId || 'sandbox';
   const to = inner(p.recipientPhoneNumber);
   let body;
   if (p.messageType === 'image') {
@@ -72,9 +52,10 @@ workflow.nodes = workflow.nodes.map((node) => {
     type: 'n8n-nodes-base.httpRequest',
     typeVersion: 4.2,
     position: node.position,
+    ...(node.onError ? { onError: node.onError } : {}),
     parameters: {
       method: 'POST',
-      url: `={{$env.WHATSAPP_API_BASE_URL + "/" + ($env.WHATSAPP_GRAPH_VERSION || "v23.0") + "/${phoneId}/messages"}}`,
+      url: `={{ "${MOCK}/" + ($env.WHATSAPP_GRAPH_VERSION || "v23.0") + "/sandbox/messages" }}`,
       sendBody: true,
       specifyBody: 'json',
       jsonBody: `={{ JSON.stringify(${body}) }}`,
@@ -83,21 +64,14 @@ workflow.nodes = workflow.nodes.map((node) => {
   };
 });
 
-// SANDBOX_LLM=openrouter: node keputusan AI memakai OpenRouter ($env.OPENROUTER_MODEL)
-if (process.env.SANDBOX_LLM === 'openrouter') {
-  const llm = workflow.nodes.find((n) => n.name === 'LLM Ambil Keputusan');
-  llm.parameters.url = 'https://openrouter.ai/api/v1/chat/completions';
-  llm.parameters.headerParameters = { parameters: [{ name: 'Authorization', value: '=Bearer {{$env.OPENROUTER_API_KEY}}' }] };
-  llm.parameters.jsonBody = '={{ JSON.stringify({ ...$json.requestBody, model: $env.OPENROUTER_MODEL }) }}';
-  llm.parameters.options = { ...(llm.parameters.options || {}), timeout: 60000 };
-  process.stdout.write('LLM Ambil Keputusan -> OpenRouter\n');
-}
-
-const leftover =workflow.nodes.filter((n) => /whatsApp$/i.test(n.type) && !n.type.endsWith('Trigger'));
+// Pengaman: tidak boleh ada jalan keluar ke Meta atau ke n8n live
+const text = JSON.stringify(workflow.nodes);
+if (/graph\.facebook\.com/.test(text.replace(/WA_OPTIONS_GRAPH_URL[^"]*/g, ''))) throw new Error('Masih ada URL graph.facebook.com di workflow sandbox');
+const leftover = workflow.nodes.filter((n) => /whatsApp$/i.test(n.type));
 if (leftover.length) throw new Error(`Masih ada node WhatsApp: ${leftover.map((n) => n.name).join(', ')}`);
 
 workflow.name = `${workflow.name} [SANDBOX TEST]`;
 workflow.active = true;
 delete workflow.shared;
 fs.writeFileSync(out, JSON.stringify(workflow, null, 2));
-process.stdout.write(`sandbox workflow: ${out} (${replaced} node WhatsApp diganti ke mock)\n`);
+process.stdout.write(`sandbox workflow: ${out} (${replaced} node WhatsApp diganti ke mock, sumber ${path.relative(root, source)})\n`);

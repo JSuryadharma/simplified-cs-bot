@@ -141,6 +141,7 @@ export function tidyMessage(text, mode) {
     .replace(/\[[^\]]*\]|\{\{[^}]*\}\}/g, '')
     .replace(/^["'“”]+|["'“”]+$/g, '')
     .replace(/\s+/g, ' ')
+    .replace(/\b(kamu|anda)\b/gi, 'kakak')
     .trim();
   if (mode === 'template') pesan = pesan.replace(/^(hal+o|hai|hi|pagi|siang|sore|malam|selamat\s+\w+)\s+(kak|ka)\b[\s,.!]*/i, '').trim();
   const MAX = 600;

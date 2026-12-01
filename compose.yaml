@@ -50,6 +50,9 @@ x-n8n-env: &n8n-env
   QDRANT_URL: http://qdrant:6333
   QDRANT_COLLECTION: ${QDRANT_COLLECTION:-wa_knowledge_openrouter}
   QDRANT_SCORE_THRESHOLD: ${QDRANT_SCORE_THRESHOLD:-0.55}
+  # Ambang skor pencarian knowledge untuk balasan chat (text-embedding-3-small: pertanyaan pendek
+  # yang relevan sering hanya 0.35-0.55, jadi ambang rendah; model AI yang menilai relevansinya)
+  QDRANT_SEARCH_THRESHOLD: ${QDRANT_SEARCH_THRESHOLD:-0.3}
   # Semua model (chat + embedding) lewat OpenRouter
   OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?isi OPENROUTER_API_KEY di .env}
