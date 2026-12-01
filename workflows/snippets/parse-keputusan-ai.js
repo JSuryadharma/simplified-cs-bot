@@ -158,7 +158,7 @@ let options = (Array.isArray(parsed.opsi) ? parsed.opsi : [])
   .filter((o) => o && o.length <= 72);
 options = options.filter((o, i) => options.findIndex((x) => x.toLowerCase() === o.toLowerCase()) === i).slice(0, 10);
 // Langkah 23a ditanyakan tanpa tombol ("sudah ada desain atau butuh referensi?"): pasang opsi standarnya
-if (action === 'AUTO_REPLY' && options.length < 2 && /sudah\s+ada\s+desain/i.test(reply) && /referensi/i.test(reply) && /\?\s*$/.test(reply)) options = ['Sudah ada desain', 'Butuh referensi'];
+if (action === 'AUTO_REPLY' && options.length < 2 && /(sudah\s+(ada|punya)|punya)\s+desain/i.test(reply) && /referensi/i.test(reply) && /\?\s*$/.test(reply)) options = ['Sudah ada desain', 'Butuh referensi'];
 // Bertanya dengan opsi di alur order (bukan permintaan aset): kirim opsinya, jangan gambar
 if (selectedAsset && !assetOverride && options.length >= 2 && /\?\s*$/.test(reply) && (jenis === 'alur_order' || menjawabOpsi || !assetRequest.kind)) selectedAsset = null;
 if (!optionsOn || action !== 'AUTO_REPLY' || ticketFollowup || isGreeting || selectedAsset || options.length < 2) options = [];
