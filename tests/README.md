@@ -86,3 +86,18 @@ tiket. Kode node ada di `workflows/snippets/validasi-perintah-owner.js` dan
 ```bash
 node tests/owner-reply-image.test.mjs
 ```
+
+## Tes gambar dari admin sebagai referensi desain
+
+Pelanggan yang me-reply (quote) gambar contoh dari admin ("samain kaya gini bisa?"), memuji gambar lalu mau
+order, atau mengetuk "Seperti contoh tadi" tidak diminta kirim file desain lagi: gambar itu jadi desain pilihan
+(`konteks_order` "desain: contoh <asset_id>") dan bot lanjut ke detail order berikutnya. Gambar yang dikirim
+bot/owner dicatat di `bot.sent_media` (rpc `record_sent_media`), konteksnya dibaca sebelum AI (rpc
+`media_context`, node *DB Konteks Gambar* + *Gabung Konteks Gambar*). Database yang belum dimigrasi tidak
+membuat alur gagal (konteks gambar kosong saja). Tes tanpa n8n:
+
+```bash
+node tests/referensi-gambar.test.mjs
+```
+
+Skenario sandbox: `node tests/scenarios/run.mjs E7,E8` (langkah `reply_image` = me-reply gambar terakhir dari bot).

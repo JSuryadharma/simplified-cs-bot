@@ -1,5 +1,5 @@
 {
-  "description": "Skenario uji percakapan chatbot konveksi (lihat SKENARIO.md). Langkah: text | tap (judul opsi dari balasan bot terakhir) | media (tipe pesan non-teks) | burst (beberapa teks beruntun). expect: reply, ticket, image (true/false/asset_id/daftar), options (true/false/daftar opsi wajib), matches, not_matches.",
+  "description": "Skenario uji percakapan chatbot konveksi (lihat SKENARIO.md). Langkah: text | tap (judul opsi dari balasan bot terakhir) | reply_image (teks yang me-reply/quote gambar terakhir dari bot) | media (tipe pesan non-teks) | burst (beberapa teks beruntun). expect: reply, ticket, image (true/false/asset_id/daftar), options (true/false/daftar opsi wajib), matches, not_matches.",
   "scenarios": [
     { "id": "A1", "group": "A", "title": "Sapaan halo", "steps": [
       { "text": "halo kak", "expect": { "reply": true, "ticket": false, "options": false, "image": false } } ] },
@@ -74,6 +74,14 @@
       { "text": "mau order kaos kak", "expect": { "reply": true } },
       { "tap": "Butuh referensi", "expect": { "reply": true } },
       { "text": "oke kak saya ambil yang oblong warna hitam ya, jadi totalnya berapa?", "expect": { "not_matches": "\\d+\\s?rb|\\d{2,3}\\.000" } } ] },
+    { "id": "E7", "group": "E", "title": "Reply gambar contoh dari bot: samain kaya gini", "steps": [
+      { "text": "ada contoh jaket varsity yang pernah dibuat kak?", "expect": { "reply": true, "image": ["jaket-varsity-custom", "jaket-varsity-angkatan-navy", "jaket-varsity-foto-produksi"], "ticket": false } },
+      { "text": "oke bagus, boleh saya order ya", "expect": { "reply": true, "ticket": false, "not_matches": "kirim\\w*\\s+(file|gambar|foto|desain|referensi)|sudah ada desain" } },
+      { "reply_image": "samain kaya gini bisa?", "expect": { "reply": true, "ticket": false, "image": false, "not_matches": "kirim\\w*\\s+(file|gambar|foto|desain|referensi)|sudah ada desain" } } ] },
+    { "id": "E8", "group": "E", "title": "Mau order setelah lihat contoh, pilih Seperti contoh tadi", "steps": [
+      { "text": "ada contoh jaket varsity yang pernah dibuat kak?", "expect": { "reply": true, "image": ["jaket-varsity-custom", "jaket-varsity-angkatan-navy", "jaket-varsity-foto-produksi"], "ticket": false } },
+      { "text": "mau order kak", "expect": { "reply": true, "ticket": false } },
+      { "tap": "Seperti contoh tadi", "or_text": "yang seperti contoh tadi aja kak", "expect": { "reply": true, "ticket": false, "image": false, "not_matches": "kirim\\w*\\s+(file|gambar|foto|desain|referensi)|sudah ada desain" } } ] },
 
     { "id": "F1", "group": "F", "title": "Status pesanan dari data order", "seed_order": { "status": "produksi", "items": [{ "name": "Kaos sablon", "qty": 24 }], "subtotal": 1680000 }, "steps": [
       { "text": "kak pesanan saya sudah sampai mana ya?", "expect": { "reply": true, "ticket": false, "matches": "produksi" } } ] },

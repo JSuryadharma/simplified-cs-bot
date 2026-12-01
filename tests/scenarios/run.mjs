@@ -294,6 +294,12 @@ async function runScenario(s, index, ctxRun) {
       customerText = step.burst.join(' '); rec.send = step.burst.join(' ⏎ ');
       for (const t of step.burst) { await sendInbound(phone, { type: 'text', text: { body: t } }); await sleep(700); }
       expected = step.burst.length;
+    } else if (step.reply_image) {
+      // Pelanggan me-reply (quote) gambar terakhir yang dikirim bot ke nomor ini
+      const img = (await mockMessages()).filter((m) => m.body.to === phone && m.body.type === 'image').pop();
+      customerText = step.reply_image; rec.send = `[reply gambar${img ? ' ' + identifyAsset(botTexts([img])[0], ctxRun.assets) : ' (tidak ada)'}] ${step.reply_image}`;
+      if (!img) { rec.fails.push('belum ada gambar dari bot untuk di-reply'); steps.push(rec); break; }
+      await sendInbound(phone, { type: 'text', text: { body: step.reply_image }, context: { from: '620000000000', id: img.id } });
     } else if (step.media) {
       rec.send = `[${step.media}]`;
       await sendInbound(phone, { type: step.media, [step.media]: { id: `media.test.${randomUUID()}`, mime_type: step.media === 'sticker' ? 'image/webp' : 'image/jpeg' } });

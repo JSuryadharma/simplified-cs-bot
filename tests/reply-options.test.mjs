@@ -178,7 +178,7 @@ test('wiring: alur lama tetap, chat terakhir dengan opsi lewat pesan interaktif,
   assert.deepEqual(targets('Kirim Balasan Otomatis'), ['Jeda Antar Chat']);
   assert.deepEqual(targets('Jeda Antar Chat'), ['Loop Chat Balasan']);
   assert.deepEqual(targets('Balasan Terkirim Semua'), ['Ada Aset Gambar?']);
-  assert.deepEqual(targets('Kirim Aset Gambar'), []);
+  assert.deepEqual(targets('Kirim Aset Gambar'), ['DB Catat Gambar Terkirim']);
 });
 
 test('kirim opsi lewat nomor bisnis, gagal kirim tidak menggagalkan eksekusi', () => {

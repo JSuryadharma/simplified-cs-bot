@@ -42,7 +42,7 @@ if (ticketFollowup && (!reply || /\d/.test(reply))) {
 }
 // Sapaan murni saja (bukan "halo, mau order jaket bisa?") yang balasannya boleh diganti template sapaan
 const sapaanMurni = /^[\s,.!?🙏👋🏻]*((hal+o|hai|hi|hei|hallo|permisi|punten|tes|test|ping|p|pagi|siang|sore|malam|selamat\s+(pagi|siang|sore|malam)|assalamu'?alaikum\S*|salam|makasih|terima\s*kasih|thanks|thx|ok(e|ay)?|siap|sip|ya+|yah|banyak|deh|dong|nih)[\s,.!?🙏👋🏻]*(kak|ka|min|admin|bu|pak|gan|sis|mas|mbak)?[\s,.!?🙏👋🏻]*)+$/i.test(String(ctx.message_text || ''));
-const jenis = String(parsed.jenis || '');
+let jenis = String(parsed.jenis || '');
 const pesanPendek = String(ctx.message_text || '').trim().split(/\s+/).length <= 4 && !/\?|harga|berapa|kapan|bisa|order|pesan|bikin/i.test(String(ctx.message_text || ''));
 const isGreeting = action === 'AUTO_REPLY' && (parsed.sapaan === true || jenis === 'sapaan') && (sapaanMurni || pesanPendek);
 if (isGreeting && (!reply || /\d|owner|tiket|dicek/i.test(reply))) reply = 'Halo kak, ada yang bisa kami bantu?';
@@ -148,7 +148,7 @@ const janjiCek = /\b(saya|kami|aku)\s+(cek(kan)?|tanyakan|konfirmasi(kan)?|hitun
 const kalimatJanji = (reply.match(/[^.!?\n]+[.!?]*/g) || []).filter((k) => !/\b(kalau|kalo|jika|bila|apabila|seandainya|silakan|boleh)\b/i.test(k));
 // Pertanyaan harga yang dijawab dengan pertanyaan alur order (tanpa harga dari price list): owner tetap diberi tiket
 const hargaDitunda = jenis === 'alur_order' && /harga|biaya|berapa(an)?\s*(per\s*)?(pcs|potong|biji)|\bprice\b/i.test(String(ctx.message_text || '')) && !nominalDari(reply).length;
-const bukaTiket = action === 'AUTO_REPLY' && !ticketFollowup && (pesanMedia || hargaDitunda || (!isGreeting && (jenis === 'komplain' || kalimatJanji.some((k) => janjiCek.test(k)))));
+let bukaTiket = action === 'AUTO_REPLY' && !ticketFollowup && (pesanMedia || hargaDitunda || (!isGreeting && (jenis === 'komplain' || kalimatJanji.some((k) => janjiCek.test(k)))));
 if (bukaTiket && !String(parsed.owner_question || '').trim()) parsed.owner_question = hargaDitunda ? 'Pelanggan menanyakan harga: ' + ctx.message_text + '. Bot menanyakan detail order dulu; mohon siapkan harganya.' : pesanMedia ? 'Pelanggan mengirim media (gambar/file). Mohon cek di WhatsApp dan tindak lanjuti.' : jenis === 'komplain' ? 'Pelanggan komplain. Mohon cek dan tindak lanjuti.' : 'Balasan otomatis menjanjikan pengecekan. Mohon cek dan kabari pelanggan.';
 
 // OPSI JAWABAN dari AI: hanya untuk balasan otomatis biasa (bukan sapaan/tiket menunggu owner/kirim gambar)
@@ -182,13 +182,42 @@ const produkDisebut = PRODUK_ORDER.find((p) => new RegExp('\\b' + p + '\\b', 'i'
 if (action === 'AUTO_REPLY' && (jenis === 'alur_order' || options.some((o) => /sudah ada desain/i.test(o))) && produkDisebut && !/produk:/i.test(konteksOrder)) {
   konteksOrder = ('produk: ' + produkDisebut + (konteksOrder ? '; ' + konteksOrder : '')).trim();
 }
+// GAMBAR DARI ADMIN (aturan 36): pelanggan me-reply gambar contoh yang dikirim admin/owner, atau mengetuk
+// "Seperti contoh tadi". Gambar itu sudah jadi referensi desain: jangan minta file/gambar desain lagi,
+// jangan kirim ulang gambar yang sama, dan konteks order mencatat desainnya.
+const gambarAdmin = prep.gambarDariAdmin || null;
+const pilihContohTadi = Boolean(menjawabOpsi) && /contoh\s+(tadi|itu|ini)/i.test(String(ctx.message_text || ''));
+const gambarRef = gambarAdmin ? (gambarAdmin.dikutip || ((gambarAdmin.pelanggan_membalas_pesan || pilihContohTadi) ? gambarAdmin.terakhir : null)) : null;
+if (gambarRef && action === 'AUTO_REPLY' && !pesanMedia && !ticketFollowup) {
+  const konteksAda = [konteksOrder, menjawabOpsi && menjawabOpsi.konteks, ...(ctx.recent_messages || []).map((m) => m.konteks_order)].filter(Boolean).join('; ').toLowerCase();
+  const produkGambar = String(gambarRef.produk || '').split('/').map((x) => x.trim()).filter(Boolean).join(' ');
+  const mintaFileDesain = /\b(kirim(kan|in)?|share|lampirkan|upload|kasih)\b[^.?!\n]{0,40}\b(file|gambar|foto|desain|design|referensi)/i.test(reply) ||
+    /sudah\s+ada\s+desain/i.test(reply) || options.some((o) => /sudah ada desain|butuh referensi/i.test(o));
+  if (mintaFileDesain && !assetRequest.kind) {
+    const berikut = !/jumlah|pcs|\d+\s*(pcs|pc|lusin)/.test(konteksAda) ? 'Untuk jumlahnya rencana berapa pcs kak?'
+      : !/bahan/.test(konteksAda) ? 'Untuk bahannya mau pakai apa kak?'
+      : !/sablon|bordir/.test(konteksAda) ? 'Untuk logo/tulisannya mau sablon atau bordir kak?'
+      : 'Untuk kapan dibutuhkannya kak?';
+    reply = 'Bisa kak, desainnya bisa kami buatkan seperti contoh itu ya.. ' + berikut;
+    options = [];
+    jenis = 'alur_order';
+    // Balasan lama ("kirim filenya biar kami cek dulu") tidak berlaku lagi: tiket hanya bila harga ditunda
+    bukaTiket = hargaDitunda;
+  }
+  if (selectedAsset && gambarRef.asset_id && selectedAsset.asset_id === gambarRef.asset_id && !assetRequest.kind) selectedAsset = null;
+  if ((jenis === 'alur_order' || mintaFileDesain) && !/desain:/i.test(konteksOrder)) {
+    const sisa = konteksOrder.replace(/contoh tadi:\s*[^;]*;?\s*/i, '').trim();
+    konteksOrder = ['desain: ' + (gambarRef.asset_id ? 'contoh ' + gambarRef.asset_id : 'gambar dari admin'),
+      !/produk:/i.test(sisa) && produkGambar ? 'produk: ' + produkGambar : '', sisa].filter(Boolean).join('; ');
+  }
+}
 // Langkah 23f: produk, model, dan warna sudah diketahui tetapi model AI tidak memilih gambar: kirim contoh
 // produk yang sama yang paling mirip (warna disebut di deskripsi diutamakan)
 const kLower = konteksOrder.toLowerCase();
 // Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 23f
 const konteksSebelumnya = [menjawabOpsi && menjawabOpsi.konteks, ...(ctx.recent_messages || []).map((m) => m.konteks_order)].filter(Boolean).join('; ').toLowerCase();
 const baruTahuWarna = /warna:/.test(kLower) && !/warna:/.test(konteksSebelumnya);
-if (action === 'AUTO_REPLY' && !selectedAsset && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
+if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh tadi:/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
   const produk = (kLower.match(/produk:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const warna = (kLower.match(/warna:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const model = (kLower.match(/model:\s*([a-z -]+?)([;,]|$)/) || [])[1]?.trim() || '';

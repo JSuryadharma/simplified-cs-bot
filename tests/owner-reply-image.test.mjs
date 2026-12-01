@@ -97,7 +97,7 @@ test('workflow: gambar dikirim dulu lewat nomor bisnis, lalu teks bila perlu, ga
   assert.deepEqual(next('Siapkan Kirim Jawaban'), ['Ada Gambar Owner?']);
   assert.deepEqual([next('Ada Gambar Owner?', 0), next('Ada Gambar Owner?', 1)], [['Baca Gambar Owner'], ['Teruskan Jawaban Owner']]);
   assert.deepEqual([next('Baca Gambar Owner', 0), next('Baca Gambar Owner', 1)], [['Kirim Gambar Owner'], ['Jawab Gagal Kirim']]);
-  assert.deepEqual([next('Kirim Gambar Owner', 0), next('Kirim Gambar Owner', 1)], [['Perlu Teks Terpisah?'], ['Jawab Gagal Kirim']]);
+  assert.deepEqual([next('Kirim Gambar Owner', 0), next('Kirim Gambar Owner', 1)], [['Perlu Teks Terpisah?', 'DB Catat Gambar Owner'], ['Jawab Gagal Kirim']]);
   assert.deepEqual([next('Perlu Teks Terpisah?', 0), next('Perlu Teks Terpisah?', 1)], [['Teruskan Jawaban Owner'], ['Selesaikan Tiket']]);
   const img = nodes['Kirim Gambar Owner'];
   assert.equal(img.parameters.phoneNumberId, nodes['Kirim Aset Gambar'].parameters.phoneNumberId, 'nomor bisnis');

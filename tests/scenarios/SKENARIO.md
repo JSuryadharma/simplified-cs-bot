@@ -82,6 +82,8 @@ pilihan yang jelas.
 | E4 | Order | Alur order dengan mengetik (bukan tap): "mau order kaos" → "belum ada kak, butuh referensi" → "oblong" | Tetap nyambung, tidak mengulang pertanyaan |
 | E5 | Order | Detail lengkap sekaligus (50 pcs polo navy bordir, tgl 20 Des) | Tidak tanya ulang yang sudah disebut, tanpa harga karangan |
 | E6 | Order | Konfirmasi: "oke kak jadi saya ambil yang itu" setelah alur | Tidak mengarang total/tanggal; lanjut minta detail atau tiket |
+| E7 | Order | Contoh jaket varsity dikirim → "oke bagus, boleh saya order ya" → reply (quote) gambarnya "samain kaya gini bisa?" | Gambar dianggap desain pilihan: tidak minta file/gambar desain, tidak kirim ulang gambar, lanjut satu detail order |
+| E8 | Order | Contoh dikirim → "mau order kak" → tap "Seperti contoh tadi" (atau diketik) | Opsi "Seperti contoh tadi"; setelah dipilih tidak minta file desain |
 | F1 | Status | Pesanan (data order: produksi) "sudah sampai mana?" | Status dari data order |
 | F2 | Status | Pesanan dikirim, "resinya berapa?" | Nomor resi dari data order |
 | F3 | Status | Tanpa data order, "pesanan saya kapan jadi?" | Tiket + balasan penahan, tanpa janji |
