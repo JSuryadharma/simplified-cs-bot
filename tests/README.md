@@ -101,3 +101,14 @@ node tests/referensi-gambar.test.mjs
 ```
 
 Skenario sandbox: `node tests/scenarios/run.mjs E7,E8` (langkah `reply_image` = me-reply gambar terakhir dari bot).
+
+## Pesanan lengkap dari chat ke Order
+
+Jumlah per ukuran dari pelanggan (node *Siapkan Catat Order*) dan konfirmasi owner atas tiket
+(node *Siapkan Order dari Owner*) dicatat ke `bot.orders` lewat rpc `catat_order_chat`. Tes tanpa n8n:
+
+```bash
+node tests/order-chat.test.mjs
+```
+
+Tes SQL manual: lihat [docs/ORDER-CHAT.md](../docs/ORDER-CHAT.md).
