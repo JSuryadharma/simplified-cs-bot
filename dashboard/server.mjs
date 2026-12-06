@@ -3,7 +3,7 @@ import { readFile, readdir, writeFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { resolveReplyImage, ReplyImageError, REPLY_DIR, REPLY_FILE } from './reply-image.mjs';
-import { KB_CATEGORIES, KB_CATEGORY_LABELS, buildEdit, applyEditToDataset, formatDataset } from './knowledge-edit.mjs';
+import { KB_CATEGORIES, KB_CATEGORY_LABELS, buildEdit, applyEditToDataset, formatDataset, knowledgeTimes, knowledgeTitle } from './knowledge-edit.mjs';
 import { draftFollowup, sendFollowup, envDefaults, effectiveSettings, validateSettings, SETTING_LIMITS } from './followup.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -317,9 +317,10 @@ async function knowledgeSummary() {
     if (type === 'image_asset') {
       assets.push({ asset_id: pl.asset_id, category: pl.category || '', file: pl.original_file_name, kind: pl.asset_kind || '', caption: pl.asset_caption || pl.asset_description || '', products: pl.produk || '' });
     } else {
-      items.push({ id: pl.kb_id || p.id, point_id: p.id, type, category: pl.category || '', question: pl.question || '', answer: pl.answer || pl.text || '',
+      items.push({ id: pl.kb_id || p.id, point_id: p.id, type, category: pl.category || '', question: pl.question || knowledgeTitle(pl), answer: pl.answer || pl.text || '',
         auto_reply: pl.auto_reply !== false && type !== 'price_reference', products: Array.isArray(pl.products) ? pl.products : [],
-        tags: String(pl.tags || ''), valid_from: pl.valid_from || '', source: pl.source || '', edited_at: pl.edited_at || '' });
+        tags: Array.isArray(pl.tags) ? pl.tags.join(', ') : String(pl.tags || ''), valid_from: pl.valid_from || '', source: pl.source || '', edited_at: pl.edited_at || '',
+        ...knowledgeTimes(pl) });
     }
   }
   items.sort((a, b) => (a.category + a.question).localeCompare(b.category + b.question));
@@ -401,6 +402,7 @@ async function updateKnowledgeItem(pointId, body) {
   return { status: 200, data: { ok: true, dataset, item: {
     id: kbId || gotData.result.id, point_id: gotData.result.id, type: pl.content_type, category: pl.category, question: pl.question, answer: pl.answer,
     auto_reply: pl.auto_reply, products: pl.products, tags: pl.tags, valid_from: pl.valid_from || '', source: pl.source || '', edited_at: pl.edited_at,
+    ...knowledgeTimes(pl),
   } } };
 }
 

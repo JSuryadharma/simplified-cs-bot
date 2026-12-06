@@ -203,14 +203,40 @@
       },
       {
         "parameters": {
-          "jsCode": "// Gabungkan dokumen knowledge SPK dengan vektor embedding (urutan sama dengan input).\nconst src = $('Bangun Knowledge SPK').first().json;\nconst data = [...($input.first().json.data || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));\nif (data.length !== src.docs.length) throw new Error(`jumlah embedding (${data.length}) beda dengan jumlah dokumen (${src.docs.length})`);\nreturn [{ json: { points: src.docs.map((d, i) => ({ id: d.id, vector: data[i].embedding, payload: d.payload })) } }];"
+          "method": "POST",
+          "url": "={{$env.QDRANT_URL + \"/collections/\" + $env.QDRANT_COLLECTION + \"/points\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ ids: $('Bangun Knowledge SPK').first().json.ids, with_payload: ['text', 'created_at', 'updated_at', 'synced_at'], with_vector: false }) }}",
+          "options": {
+            "timeout": 30000,
+            "response": {
+              "response": {
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "5c0a1d2e-0000-4000-8000-0000005c0110",
+        "name": "Ambil Waktu SPK Lama",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1536,
+          -96
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// Gabungkan dokumen knowledge SPK dengan vektor embedding (urutan sama dengan input), dan isi waktu\n// untuk menu Knowledge dashboard:\n//   created_at = pertama kali kelompok ini masuk knowledge (diambil dari point lama, tetap),\n//   updated_at = terakhir isinya berubah (teks beda dari point lama), selain itu nilai lama,\n//   synced_at  = sinkron terakhir.\nconst src = $('Bangun Knowledge SPK').first().json;\nconst data = [...($('Embedding Knowledge SPK').first().json.data || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));\nif (data.length !== src.docs.length) throw new Error(`jumlah embedding (${data.length}) beda dengan jumlah dokumen (${src.docs.length})`);\nconst lama = {};\nfor (const p of $input.first().json.result || []) lama[String(p.id)] = p.payload || {};\nconst now = new Date().toISOString();\nreturn [{ json: { points: src.docs.map((d, i) => {\n  const old = lama[String(d.id)];\n  const created = (old && (old.created_at || old.synced_at)) || now;\n  const updated = old && old.text === d.payload.text ? (old.updated_at || created) : now;\n  return { id: d.id, vector: data[i].embedding, payload: { ...d.payload, created_at: created, updated_at: updated, synced_at: now } };\n}) } }];"
         },
         "id": "00000000-0000-4000-8000-0000005c0010",
         "name": "Buat Points SPK",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          1536,
+          1792,
           -96
         ]
       },
@@ -230,7 +256,7 @@
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.2,
         "position": [
-          1792,
+          2048,
           -96
         ]
       },
@@ -250,7 +276,7 @@
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.2,
         "position": [
-          2048,
+          2304,
           0
         ]
       },
@@ -263,7 +289,7 @@
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          2304,
+          2560,
           0
         ]
       }
@@ -353,7 +379,7 @@
         "main": [
           [
             {
-              "node": "Buat Points SPK",
+              "node": "Ambil Waktu SPK Lama",
               "type": "main",
               "index": 0
             }
@@ -387,6 +413,17 @@
           [
             {
               "node": "Ringkasan Sinkron SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Ambil Waktu SPK Lama": {
+        "main": [
+          [
+            {
+              "node": "Buat Points SPK",
               "type": "main",
               "index": 0
             }

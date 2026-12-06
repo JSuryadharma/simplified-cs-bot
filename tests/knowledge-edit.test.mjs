@@ -53,3 +53,17 @@ test('applyEditToDataset hanya mengubah item yang diedit', () => {
   const diff = after.filter((line, i) => line !== before[i]);
   assert.deepEqual(diff, ['      "answer": "Jawaban baru",']);
 });
+
+test('waktu ditambah / diupdate dan judul knowledge Order / SPK', async () => {
+  const { knowledgeTimes, knowledgeTitle } = await import('../dashboard/knowledge-edit.mjs');
+  assert.deepEqual(knowledgeTimes({ imported_at: '2026-12-01T00:00:00Z' }), { added_at: '2026-12-01T00:00:00Z', updated_at: '', synced_at: '' });
+  assert.deepEqual(knowledgeTimes({ imported_at: '2026-12-01T00:00:00Z', edited_at: '2026-12-03T00:00:00Z' }).updated_at, '2026-12-03T00:00:00Z');
+  const spk = { content_type: 'contoh_projek', source: 'savior_spk', jenis_order: 'Kaos', model: 'Oblong', bahan: '', sablon: 'DTF',
+    created_at: '2026-12-01T18:00:00Z', updated_at: '2026-12-01T18:00:00Z', synced_at: '2026-12-05T18:00:00Z' };
+  assert.deepEqual(knowledgeTimes(spk), { added_at: '2026-12-01T18:00:00Z', updated_at: '', synced_at: '2026-12-05T18:00:00Z' }, 'belum pernah berubah: tidak ada "diupdate"');
+  assert.equal(knowledgeTimes({ ...spk, updated_at: '2026-12-04T18:00:00Z' }).updated_at, '2026-12-04T18:00:00Z');
+  assert.deepEqual(knowledgeTimes({}), { added_at: '', updated_at: '', synced_at: '' });
+  assert.equal(knowledgeTitle(spk), 'Kaos · Oblong · DTF');
+  assert.equal(knowledgeTitle({ content_type: 'chat_qa' }), '');
+  assert.match(buildEdit({ answer: 'x' }, spk).error, /otomatis/, 'knowledge SPK tidak bisa diedit (ditimpa sinkron harian)');
+});

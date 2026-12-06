@@ -56,7 +56,8 @@ test('workflow sinkron: jadwal harian 01.00 dan alurnya', () => {
   assert.equal(node(spkWf, 'Gagal Baca SPK').type, 'n8n-nodes-base.stopAndError');
   assert.deepEqual(targets(spkWf, 'Ada Dokumen SPK?', 0), ['Embedding Knowledge SPK']);
   assert.deepEqual(targets(spkWf, 'Ada Dokumen SPK?', 1), ['Hapus Knowledge SPK Lama']);
-  assert.deepEqual(targets(spkWf, 'Embedding Knowledge SPK'), ['Buat Points SPK']);
+  assert.deepEqual(targets(spkWf, 'Embedding Knowledge SPK'), ['Ambil Waktu SPK Lama']);
+  assert.deepEqual(targets(spkWf, 'Ambil Waktu SPK Lama'), ['Buat Points SPK']);
   assert.deepEqual(targets(spkWf, 'Buat Points SPK'), ['Upsert Knowledge SPK']);
   assert.deepEqual(targets(spkWf, 'Upsert Knowledge SPK'), ['Hapus Knowledge SPK Lama']);
   const hapus = node(spkWf, 'Hapus Knowledge SPK Lama').parameters.jsonBody;
@@ -205,4 +206,34 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
 
   const lain = parse({ reply: 'Halo kak, ada yang bisa kami bantu?', jenis: 'sapaan', sapaan: true }, { message: 'halo kak' });
   assert.equal(lain.buka_tiket, false, 'sapaan dari pelanggan dengan projek telat tidak membuka tiket');
+});
+
+test('"Buat Points SPK": waktu ditambah tetap, diupdate hanya saat isi berubah', () => {
+  const [wf] = JSON.parse(read('../workflows/sinkron-spk-knowledge.json'));
+  assert.deepEqual(targets(wf, 'Embedding Knowledge SPK'), ['Ambil Waktu SPK Lama']);
+  assert.deepEqual(targets(wf, 'Ambil Waktu SPK Lama'), ['Buat Points SPK']);
+  assert.match(node(wf, 'Ambil Waktu SPK Lama').parameters.jsonBody, /ids: \$\('Bangun Knowledge SPK'\)/);
+  const code = node(wf, 'Buat Points SPK').parameters.jsCode;
+  assert.equal(code, read('../workflows/snippets/buat-points-spk.js').trim());
+  const docs = [
+    { id: 'a', payload: { text: 'sama', source: 'savior_spk' } },
+    { id: 'b', payload: { text: 'baru berubah', source: 'savior_spk' } },
+    { id: 'c', payload: { text: 'kelompok baru', source: 'savior_spk' } },
+  ];
+  const lama = { result: [
+    { id: 'a', payload: { text: 'sama', created_at: '2026-11-01T18:00:00Z', updated_at: '2026-11-02T18:00:00Z' } },
+    { id: 'b', payload: { text: 'lama', created_at: '2026-11-01T18:00:00Z', updated_at: '2026-11-01T18:00:00Z' } },
+  ] };
+  const $ = stub({ 'Bangun Knowledge SPK': { docs }, 'Embedding Knowledge SPK': { data: docs.map((_, i) => ({ index: i, embedding: [i] })) } });
+  const [{ json }] = new Function('$', '$input', code)($, { first: () => ({ json: lama }) });
+  const [a, b, c] = json.points.map((p) => p.payload);
+  assert.equal(a.created_at, '2026-11-01T18:00:00Z');
+  assert.equal(a.updated_at, '2026-11-02T18:00:00Z', 'isi sama: waktu diupdate tidak berubah');
+  assert.equal(b.created_at, '2026-11-01T18:00:00Z');
+  assert.equal(b.updated_at, b.synced_at, 'isi berubah: diupdate = sinkron sekarang');
+  assert.equal(c.created_at, c.synced_at, 'kelompok baru: ditambah = sinkron sekarang');
+  assert.deepEqual(json.points.map((p) => p.vector), [[0], [1], [2]]);
+  // Qdrant gagal dibaca (neverError): semua dianggap baru, sinkron tetap jalan
+  const [{ json: j2 }] = new Function('$', '$input', code)($, { first: () => ({ json: {} }) });
+  assert.equal(j2.points.length, 3);
 });
