@@ -164,6 +164,16 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
   const tanpa = parse({ reply: 'Sudah jadi kak.' }, { message: 'kak pesanan saya kapan jadi?', projek: [] });
   assert.equal(tanpa.action, 'ESCALATE', 'tanpa data order/projek tetap eskalasi seperti sebelumnya');
 
+  // Order ulang dengan produk/model/warna di konteks: tidak diganti "bentukan design yang mirip" + gambar contoh lain
+  const ulangDecision = { jenis: 'alur_order', reply: 'Siap kak, sama seperti Kaos Komunitas ya: kaos oblong, Cotton Combed 30s putih, sablon DTF. Ada perubahan?',
+    konteks_order: 'order ulang: Kaos Komunitas; produk: kaos; model: oblong; warna: putih; bahan: cotton combed 30s' };
+  const ulang = new Function('$', '$json', '$env', node(main, 'Parse Keputusan AI').parameters.jsCode)(stub({
+    'Hasil Customer': { customer_phone: '6281200000001', message_text: 'kak saya mau order ulang kaos yang kemarin ya, sama persis', orders: [], recent_messages: [], projek_savior: PROJEK },
+    'Siapkan Keputusan AI': { knowledge: [{ content_type: 'image_asset', asset_id: 'kaos-tosca', asset_path: '/x.jpg', mime_type: 'image/jpeg', asset_kind: 'contoh_produk', asset_detail: 'contoh_produk', produk: 'kaos', asset_description: 'kaos tosca' }], assetRequest: {}, gambarDariAdmin: null },
+  }), { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ action: 'AUTO_REPLY', confidence: 0.9, needs_summary: '', owner_question: '', asset_id: '', followup_tiket_terbuka: false, sapaan: false, opsi: [], ...ulangDecision }) } }] }, {})[0].json;
+  assert.match(ulang.reply, /Cotton Combed 30s putih/);
+  assert.equal(ulang.selected_asset, null, 'tidak mengirim gambar contoh lain saat order ulang');
+
   const lain = parse({ reply: 'Halo kak, ada yang bisa kami bantu?', jenis: 'sapaan', sapaan: true }, { message: 'halo kak' });
   assert.equal(lain.buka_tiket, false, 'sapaan dari pelanggan dengan projek telat tidak membuka tiket');
 });

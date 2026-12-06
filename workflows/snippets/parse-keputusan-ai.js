@@ -248,7 +248,8 @@ const kLower = konteksOrder.toLowerCase();
 // Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 23f
 const konteksSebelumnya = [menjawabOpsi && menjawabOpsi.konteks, ...(ctx.recent_messages || []).map((m) => m.konteks_order)].filter(Boolean).join('; ').toLowerCase();
 const baruTahuWarna = /warna:/.test(kLower) && !/warna:/.test(konteksSebelumnya);
-if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh tadi:/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
+// Order ulang (aturan 39): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain
+if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh tadi:|order ulang/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
   const produk = (kLower.match(/produk:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const warna = (kLower.match(/warna:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const model = (kLower.match(/model:\s*([a-z -]+?)([;,]|$)/) || [])[1]?.trim() || '';
