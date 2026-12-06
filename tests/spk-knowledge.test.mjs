@@ -182,6 +182,16 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
   }), { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ action: 'AUTO_REPLY', confidence: 0.9, needs_summary: '', owner_question: '', asset_id: '', followup_tiket_terbuka: false, sapaan: false, opsi: [], ...ulangDecision }) } }] }, {})[0].json;
   assert.match(ulang.reply, /Cotton Combed 30s putih/);
   assert.equal(ulang.selected_asset, null, 'tidak mengirim gambar contoh lain saat order ulang');
+  // Tanpa tag "order ulang:" di konteks (model lupa): tetap dikenali dari pesan + projek_savior
+  const ulang2 = new Function('$', '$json', '$env', node(main, 'Parse Keputusan AI').parameters.jsCode)(stub({
+    'Hasil Customer': { customer_phone: '6281200000001', message_text: 'kak saya mau order ulang kaos yang kemarin ya, sama persis', orders: [], recent_messages: [], projek_savior: PROJEK },
+    'Siapkan Keputusan AI': { knowledge: [{ content_type: 'image_asset', asset_id: 'kaos-tosca', asset_path: '/x.jpg', mime_type: 'image/jpeg', asset_kind: 'contoh_produk', asset_detail: 'contoh_produk', produk: 'kaos', asset_description: 'kaos tosca' }], assetRequest: {}, gambarDariAdmin: null },
+  }), { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ action: 'AUTO_REPLY', confidence: 0.9, needs_summary: '', owner_question: '', asset_id: '', followup_tiket_terbuka: false, sapaan: false, opsi: [], ...ulangDecision, konteks_order: 'produk: kaos; model: oblong; warna: putih; bahan: cotton combed 30s' }) } }] }, {})[0].json;
+  assert.match(ulang2.reply, /Cotton Combed 30s putih/);
+  assert.equal(ulang2.selected_asset, null);
+  // "Berikut price list" tanpa gambar/angka: eskalasi
+  const kosong = parse({ reply: 'baik kak.. berikut price list tote bag kanvas ya' }, { message: 'harga tote bag kanvas kalau 50 pcs berapa ya?', projek: [] });
+  assert.equal(kosong.action, 'ESCALATE');
 
   const lain = parse({ reply: 'Halo kak, ada yang bisa kami bantu?', jenis: 'sapaan', sapaan: true }, { message: 'halo kak' });
   assert.equal(lain.buka_tiket, false, 'sapaan dari pelanggan dengan projek telat tidak membuka tiket');

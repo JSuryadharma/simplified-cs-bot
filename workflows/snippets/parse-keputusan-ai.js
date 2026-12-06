@@ -256,8 +256,11 @@ const kLower = konteksOrder.toLowerCase();
 // Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 9f
 const konteksSebelumnya = [menjawabOpsi && menjawabOpsi.konteks, ...(ctx.recent_messages || []).map((m) => m.konteks_order)].filter(Boolean).join('; ').toLowerCase();
 const baruTahuWarna = /warna:/.test(kLower) && !/warna:/.test(konteksSebelumnya);
-// Order ulang (aturan 18): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain
-if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh tadi:|order ulang/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
+// Order ulang (aturan 18): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain. Dikenali dari
+// konteks "order ulang:" atau dari pesan pelanggan yang punya projek SaViOr (model kadang lupa menulis tagnya).
+const orderUlang = /order ulang/.test(kLower + '; ' + konteksSebelumnya) || (projekSavior.length > 0 &&
+  /order\s+(ulang|lagi)|pesan\s+(ulang|lagi)|repeat\s*order|re-?order|(sama|persis|kaya|kayak|seperti)\s+(yang\s+)?(kemarin|kmrn|sebelumnya|dulu|lalu)/i.test(String(ctx.message_text || '')));
+if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !orderUlang && !/desain:|contoh tadi:/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
   const produk = (kLower.match(/produk:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const warna = (kLower.match(/warna:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const model = (kLower.match(/model:\s*([a-z -]+?)([;,]|$)/) || [])[1]?.trim() || '';
@@ -270,6 +273,13 @@ if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh 
     reply = 'Ini kita ada bentukan design yang mirip ya kak, nanti warna dan modelnya bisa disesuaikan.';
     options = [];
   }
+}
+
+// "Berikut price list/daftar harga/size chart ..." tanpa gambar dan tanpa angka = pelanggan tidak menerima apa-apa:
+// owner yang menjawab
+if (action === 'AUTO_REPLY' && !selectedAsset && /\bberikut\b/i.test(reply) && /price\s*-?\s*list|daftar\s+harga|harga|size\s*-?\s*chart|katalog|contoh|gambar|foto/i.test(reply) && !/\d/.test(reply)) {
+  action = 'ESCALATE';
+  if (!String(parsed.owner_question || '').trim()) parsed.owner_question = 'Pelanggan bertanya: ' + ctx.message_text + '. Mohon kirim jawaban/gambarnya.';
 }
 
 // Emoji 🤗 tidak pernah dikirim ke pelanggan (permintaan owner), walau model menuliskannya
