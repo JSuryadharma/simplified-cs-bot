@@ -3,7 +3,7 @@
 //   -> upsert Qdrant -> hapus point savior_spk lama; gagal baca (izin belum ada) = knowledge lama tidak dihapus,
 // - "Bangun Knowledge SPK": pengelompokan, id tetap, tidak ada data pelanggan di Qdrant,
 // - receive_customer -> projek_savior (progress per pelanggan dibaca langsung, tidak lewat Qdrant),
-// - prompt (aturan 37-39) dan pengaman: projek lewat deadline yang ditanyakan membuka tiket owner.
+// - prompt (aturan 16-18) dan pengaman: projek lewat deadline yang ditanyakan membuka tiket owner.
 // Jalankan: node tests/spk-knowledge.test.mjs
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -122,7 +122,7 @@ const PROJEK = [
   { nama_projek: 'Kaos Panitia', qty: 48, status: 'sedang dikerjakan', tahap: 'Jahit', progress_persen: 15, deadline: '2026-12-12', sisa_hari: 6, telat: false },
 ];
 
-test('prompt: projek_savior ikut dikirim + aturan 37-39', () => {
+test('prompt: projek_savior ikut dikirim + aturan 16-18', () => {
   const $ = stub({
     'Cari Knowledge Qdrant': { result: { points: [] } },
     'Hasil Customer': { customer_name: 'Pelanggan 1', message_text: 'kak pesanan saya sampai mana?', recent_messages: [], orders: [], projek_savior: PROJEK },
@@ -132,9 +132,9 @@ test('prompt: projek_savior ikut dikirim + aturan 37-39', () => {
   const payload = JSON.parse(out.requestBody.messages[1].content);
   const system = out.requestBody.messages[0].content;
   assert.deepEqual(payload.projek_savior, PROJEK);
-  assert.match(system, /37\. PROGRESS PROJEK \(projek_savior/);
-  assert.match(system, /38\. CONTOH PROJEK \(knowledge content_type "contoh_projek"\)/);
-  assert.match(system, /39\. ORDER ULANG/);
+  assert.match(system, /16\. PROGRESS PROJEK \(projek_savior/);
+  assert.match(system, /17\. CONTOH PROJEK \(knowledge content_type "contoh_projek"\)/);
+  assert.match(system, /18\. ORDER ULANG/);
   assert.match(system, /Jangan pernah menyebut atau menebak projek\/pelanggan lain/);
   // Tanpa field (database belum dimigrasi): array kosong
   const $2 = stub({ 'Cari Knowledge Qdrant': { result: { points: [] } }, 'Hasil Customer': { message_text: 'halo', orders: [] }, 'Normalisasi dan Verifikasi': { text: 'halo' } });

@@ -8,7 +8,7 @@ Bot membaca data produksi dari aplikasi SaViOr (database `savior` yang sama, con
    `0812…` / `+62 812…` dianggap sama dengan `62812…`). Isinya nama projek, qty, tahap sekarang
    (Potong, Jahit, Sablon, QC Packing, …), progress %, deadline, sisa hari, telat + berapa hari, dan
    ringkasan SPK. Dihitung langsung dari database setiap kali pesan masuk, jadi selalu terbaru.
-   Bot menjawab progress secara umum (aturan 37 di prompt). Projek yang **lewat deadline** dan
+   Bot menjawab progress secara umum (aturan 16 di prompt). Projek yang **lewat deadline** dan
    ditanyakan pelanggan dijawab dengan permintaan maaf + tahap sekarang tanpa janji tanggal baru, dan
    **tiket otomatis dibuka** di dashboard agar owner memberi estimasi.
 2. **Contoh projek.** Workflow n8n **Sinkron SPK ke Knowledge** (`workflows/sinkron-spk-knowledge.json`)
@@ -16,11 +16,11 @@ Bot membaca data produksi dari aplikasi SaViOr (database `savior` yang sama, con
    per jenis + model + bahan + sablon, lalu menulis ke Qdrant sebagai knowledge `contoh_projek`
    (source `savior_spk`), mis. "Contoh projek yang pernah dikerjakan SaViOr: Kaos, model Oblong,
    bahan Cotton Combed 30s, sablon DTF. Warna: Hitam, Putih. Sudah dikerjakan 12 projek, 24 sampai
-   150 pcs per projek, terakhir November 2026." Dipakai untuk "pernah bikin …?" (aturan 38), dan jenis
+   150 pcs per projek, terakhir November 2026." Dipakai untuk "pernah bikin …?" (aturan 17), dan jenis
    produk baru otomatis masuk daftar pilihan produk di alur order.
 3. **Order ulang.** Pelanggan yang bilang "mau order lagi seperti kemarin" dikonfirmasi detailnya dari
    SPK projek sebelumnya (jenis, model, bahan, warna, sablon), lalu ditanya jumlah per ukuran dan
-   tanggal (aturan 39). Order tetap tercatat lewat alur order dari chat yang sudah ada.
+   tanggal (aturan 18). Order tetap tercatat lewat alur order dari chat yang sudah ada.
 
 ## Privasi
 

@@ -167,7 +167,7 @@ let options = (Array.isArray(parsed.opsi) ? parsed.opsi : [])
   .map((o) => String(o || '').replace(/^\s*(\d+[.)]|[-*•])\s*/, '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim())
   .filter((o) => o && o.length <= 72);
 options = options.filter((o, i) => options.findIndex((x) => x.toLowerCase() === o.toLowerCase()) === i).slice(0, 10);
-// Langkah 23a ditanyakan tanpa tombol ("sudah ada desain atau butuh referensi?"): pasang opsi standarnya
+// Langkah 9a ditanyakan tanpa tombol ("sudah ada desain atau butuh referensi?"): pasang opsi standarnya
 if (action === 'AUTO_REPLY' && options.length < 2 && /(sudah\s+(ada|punya)|punya)\s+desain/i.test(reply) && /referensi/i.test(reply) && /\?\s*$/.test(reply)) options = ['Sudah ada desain', 'Butuh referensi'];
 // Bertanya dengan opsi di alur order (bukan permintaan aset): kirim opsinya, jangan gambar
 if (selectedAsset && !assetOverride && options.length >= 2 && /\?\s*$/.test(reply) && (jenis === 'alur_order' || menjawabOpsi || !assetRequest.kind)) selectedAsset = null;
@@ -194,7 +194,7 @@ const produkDisebut = PRODUK_ORDER.find((p) => new RegExp('\\b' + p + '\\b', 'i'
 if (action === 'AUTO_REPLY' && (jenis === 'alur_order' || options.some((o) => /sudah ada desain/i.test(o))) && produkDisebut && !/produk:/i.test(konteksOrder)) {
   konteksOrder = ('produk: ' + produkDisebut + (konteksOrder ? '; ' + konteksOrder : '')).trim();
 }
-// GAMBAR DARI ADMIN (aturan 36): pelanggan me-reply gambar contoh yang dikirim admin/owner, atau mengetuk
+// GAMBAR DARI ADMIN (aturan 15): pelanggan me-reply gambar contoh yang dikirim admin/owner, atau mengetuk
 // "Seperti contoh tadi". Gambar itu sudah jadi referensi desain: jangan minta file/gambar desain lagi,
 // jangan kirim ulang gambar yang sama, dan konteks order mencatat desainnya.
 const gambarAdmin = prep.gambarDariAdmin || null;
@@ -224,7 +224,7 @@ if (gambarRef && action === 'AUTO_REPLY' && !pesanMedia && !ticketFollowup) {
   }
 }
 // Aturan 36b: pelanggan hanya bilang mau order tidak lama setelah admin mengirim gambar contoh. Model kadang
-// memakai opsi 23a biasa; tombol "Seperti contoh tadi" selalu ditambahkan dan konteks mencatat gambarnya.
+// memakai opsi 9a biasa; tombol "Seperti contoh tadi" selalu ditambahkan dan konteks mencatat gambarnya.
 const terakhirAdmin = gambarAdmin && gambarAdmin.terakhir;
 if (!gambarRef && terakhirAdmin && terakhirAdmin.asset_id && Number(terakhirAdmin.menit_lalu ?? 0) <= 1440 && action === 'AUTO_REPLY' &&
     options.some((o) => /^sudah ada desain$/i.test(o)) && !options.some((o) => /contoh tadi/i.test(o))) {
@@ -242,13 +242,13 @@ for (const g of [gambarRef, gambarAdmin && gambarAdmin.terakhir]) {
 }
 const idGambarRef = (gambarRef && gambarRef.asset_id) || (terakhirAdmin && terakhirAdmin.asset_id) || '';
 if (idGambarRef) konteksOrder = konteksOrder.replace(/desain:\s*(contoh\s+)?gambar\s+dari\s+admin/i, 'desain: contoh ' + idGambarRef);
-// Langkah 23f: produk, model, dan warna sudah diketahui tetapi model AI tidak memilih gambar: kirim contoh
+// Langkah 9f: produk, model, dan warna sudah diketahui tetapi model AI tidak memilih gambar: kirim contoh
 // produk yang sama yang paling mirip (warna disebut di deskripsi diutamakan)
 const kLower = konteksOrder.toLowerCase();
-// Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 23f
+// Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 9f
 const konteksSebelumnya = [menjawabOpsi && menjawabOpsi.konteks, ...(ctx.recent_messages || []).map((m) => m.konteks_order)].filter(Boolean).join('; ').toLowerCase();
 const baruTahuWarna = /warna:/.test(kLower) && !/warna:/.test(konteksSebelumnya);
-// Order ulang (aturan 39): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain
+// Order ulang (aturan 18): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain
 if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh tadi:|order ulang/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
   const produk = (kLower.match(/produk:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const warna = (kLower.match(/warna:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
