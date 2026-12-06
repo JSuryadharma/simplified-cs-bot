@@ -139,6 +139,24 @@ async function seedOrder(phone, orderNumber, seed) {
   });
 }
 
+// Projek SaViOr uji (tabel minimal tests/sandbox/savior-fixture.sql di db-test). Nomor WhatsApp invoice
+// ditulis format lokal (08...) supaya pencocokan nomor ikut teruji. seed.lain = projek milik nomor lain
+// (untuk cek privasi: tidak boleh muncul di balasan).
+const sqlStr = (v) => `'${String(v ?? '').replace(/'/g, "''")}'`;
+function seedSavior(phone, tag, projects) {
+  const stmts = projects.map((p, i) => {
+    const wa = p.lain ? `0${phone.slice(2)}9` : `0${phone.slice(2)}`;
+    const inv = `TEST-${tag}-${i}`;
+    const status = p.status || (Number(p.progress) >= 100 ? 'done' : Number(p.progress) > 0 ? 'on_progress' : 'waiting');
+    return `WITH i AS (INSERT INTO public.invoices (invoice_no, customer_name, whatsapp) VALUES (${sqlStr(inv)}, 'Pelanggan Uji', ${sqlStr(wa)}) RETURNING id),
+      o AS (INSERT INTO public.production_orders (invoice_id, customer_name, product_type, quantity, division, progress, status, deadline, updated_at)
+        SELECT id, 'Pelanggan Uji', ${sqlStr(p.nama)}, ${Number(p.qty) || 24}, ${sqlStr(p.tahap || 'Potong')}, ${Number(p.progress) || 0}, ${sqlStr(status)},
+               now() + make_interval(days => ${Number(p.deadline_hari) || 0}), now() - make_interval(days => ${Number(p.selesai_hari_lalu) || 0}) FROM i RETURNING id, invoice_id)
+      INSERT INTO public.production_spk (invoice_id, production_order_id, title, data) SELECT invoice_id, id, ${sqlStr(p.nama)}, ${sqlStr(JSON.stringify(p.spk || {}))}::jsonb FROM o;`;
+  }).join('\n');
+  if (stmts) execFileSync('docker', ['exec', '-i', DB_TEST, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-c', stmts], { stdio: 'pipe' });
+}
+
 async function openrouter(body) {
   const base = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
   const res = await fetch(`${base}/chat/completions`, {
@@ -265,6 +283,7 @@ function behaviorChecks(e, ctx) {
 async function runScenario(s, index, ctxRun) {
   const phone = `${TEST_PREFIX}${runTag}${String(index).padStart(3, '0')}`;
   if (s.seed_order) await seedOrder(phone, `TEST-${runTag}-${s.id}-${index}`, s.seed_order);
+  if (s.seed_savior) seedSavior(phone, `${runTag}-${s.id}-${index}`, s.seed_savior);
   const seen = new Set((await mockMessages()).map((m) => m.id));
   let lastInteractive = null;
   const steps = [];
@@ -349,7 +368,7 @@ async function runScenario(s, index, ctxRun) {
 
 async function cleanup() {
   // Hapus data uji dari database bot uji (db-test; database SaViOr tidak dipakai)
-  const sql = `DELETE FROM bot.order_leads WHERE customer_phone LIKE '${TEST_PREFIX}%'; DELETE FROM bot.tickets WHERE customer_phone LIKE '${TEST_PREFIX}%'; DELETE FROM bot.orders WHERE customer_phone LIKE '${TEST_PREFIX}%';`;
+  const sql = `DELETE FROM bot.order_leads WHERE customer_phone LIKE '${TEST_PREFIX}%'; DELETE FROM bot.tickets WHERE customer_phone LIKE '${TEST_PREFIX}%'; DELETE FROM bot.orders WHERE customer_phone LIKE '${TEST_PREFIX}%'; DELETE FROM public.invoices WHERE invoice_no LIKE 'TEST-%';`;
   try {
     execFileSync('docker', ['exec', '-i', DB_TEST, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql], { stdio: 'pipe' });
     process.stdout.write('data uji dihapus dari database bot uji\n');

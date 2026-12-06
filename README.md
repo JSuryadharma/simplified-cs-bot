@@ -27,6 +27,11 @@ Data bot (`db/001-schema.sql`):
   pesan WhatsApp-nya, supaya saat pelanggan me-reply gambar itu ("samain kaya gini bisa?") bot tahu gambar
   mana yang dimaksud. Bukan riwayat chat; data lebih dari 30 hari dibuang.
 
+Integrasi aplikasi SaViOr (hanya baca, [docs/SPK-SAVIOR.md](docs/SPK-SAVIOR.md)): progress projek pelanggan
+(tahap, %, deadline, telat) dibaca langsung dari tabel produksi SaViOr berdasarkan nomor WhatsApp, dan workflow
+**Sinkron SPK ke Knowledge** setiap hari 01.00 WIB menulis rekap contoh projek dari SPK (tanpa data pelanggan)
+ke Qdrant.
+
 Keputusan balas/eskalasi dibuat model AI di workflow; database hanya membuka tiket saat
 model memilih eskalasi (`bot_api.open_ticket`). Knowledge disimpan di Qdrant saja, dan
 riwayat chat tidak disimpan. Skema lama ada di `legacy/db/`.

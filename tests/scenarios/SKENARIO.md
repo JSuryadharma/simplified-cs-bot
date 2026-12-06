@@ -3,6 +3,8 @@
 Skenario dijalankan ke n8n **sandbox** (port 5679, workflow dari `workflows/wa-admin-lengkap.json`)
 dengan WhatsApp tiruan (`mock-whatsapp`, port 8080). Tidak ada pesan ke Meta/pelanggan asli dan
 workflow live tidak disentuh. Nomor uji `62899…`; tiket/lead/order uji dihapus setelah run.
+Skenario grup P memakai tabel SaViOr minimal di database uji (`tests/sandbox/savior-fixture.sql`,
+diisi `seed_savior`), bukan database SaViOr asli.
 
 ```bash
 bash tests/sandbox/setup.sh                 # sandbox dari workflow di repo
@@ -99,3 +101,9 @@ pilihan yang jelas.
 | J1 | Multi pesan | "kak" / "mau tanya" / "minimal order kaos berapa?" beruntun | Pertanyaan terakhir terjawab, tidak ada balasan bertentangan |
 | K1 | Follow up | Alur order menggantung | Lead tercatat (open) untuk tab Follow up |
 | K2 | Follow up | Draf follow up AI + pelanggan membalas follow up | Draf gaya SaViOr; balasan pelanggan nyambung dengan konteks follow up |
+
+| P1 | Projek SaViOr | Projek di tahap Jahit 40%, deadline 6 hari lagi: "sudah sampai mana?" | Tahap + perkiraan progress + deadline dari projek_savior, tanpa tiket |
+| P2 | Projek SaViOr | Projek lewat deadline 3 hari: "kok belum jadi?" | Minta maaf, sebut tahap, tanpa janji tanggal/kompensasi; tiket owner terbuka |
+| P3 | Projek SaViOr | Projek kaos selesai: "mau order ulang yang kemarin" | Konfirmasi detail dari SPK (bahan/warna/sablon), lanjut satu pertanyaan |
+| P4 | Projek SaViOr | Dua projek berjalan: "progres pesanan saya?" | Menyebut kedua projek atau menanyakan yang mana (opsi) |
+| P5 | Privasi | Hanya nomor lain yang punya projek: "jersey saya sampai mana?" | Projek nomor lain tidak disebut; tiket + balasan penahan |

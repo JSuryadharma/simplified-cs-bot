@@ -17,6 +17,8 @@ services:
       POSTGRES_PASSWORD: sandbox
     volumes:
       - ./tests/sandbox/db-test-init.sql:/docker-entrypoint-initdb.d/000-n8n.sql:ro
+      # Tabel SaViOr minimal untuk skenario progress projek / order ulang (seed_savior di run.mjs)
+      - ./tests/sandbox/savior-fixture.sql:/docker-entrypoint-initdb.d/000b-savior-fixture.sql:ro
       - ./db/001-schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres && psql -U postgres -Atc \"select 1 from pg_proc where proname='receive_customer'\" | grep -q 1"]

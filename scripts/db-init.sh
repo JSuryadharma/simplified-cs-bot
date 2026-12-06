@@ -42,3 +42,6 @@ SQL
   for f in db/*.sql; do printf '\\echo %s\n' "$f"; cat "$f"; echo; done
 } | $PSQL -1
 echo "Skema bot siap di $DST_CONTAINER/$DST_DB."
+# Izin baca tabel SaViOr untuk integrasi SPK (boleh gagal; ulangi nanti dengan make db-grant-savior)
+sh scripts/db-grant-savior.sh || echo "Izin baca SaViOr belum diberikan; jalankan make db-grant-savior nanti."
+

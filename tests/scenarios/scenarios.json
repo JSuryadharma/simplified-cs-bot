@@ -121,6 +121,17 @@
     { "id": "K2", "group": "K", "title": "Balasan pelanggan atas follow up", "steps": [
       { "text": "kak mau bikin hoodie bisa?", "expect": { "reply": true } },
       { "followup": true, "expect": {} },
-      { "text": "masih kak, saya sudah ada desain", "expect": { "reply": true, "ticket": false, "not_matches": "jenis apa" } } ] }
+      { "text": "masih kak, saya sudah ada desain", "expect": { "reply": true, "ticket": false, "not_matches": "jenis apa" } } ] },
+
+    { "id": "P1", "group": "P", "title": "Progress projek SaViOr sesuai jadwal", "seed_savior": [{ "nama": "Kaos Panitia", "qty": 48, "tahap": "Jahit", "progress": 40, "deadline_hari": 6, "spk": { "jenisOrder": "Kaos", "model": "Oblong", "jenisBahan": "Cotton Combed 30s", "warnaBahan": "Hitam", "jenisSablon": "DTF" } }], "steps": [
+      { "text": "kak pesanan saya sudah sampai mana ya?", "expect": { "reply": true, "ticket": false, "matches": "jahit", "not_matches": "maaf|telat|mundur" } } ] },
+    { "id": "P2", "group": "P", "title": "Projek lewat deadline: minta maaf + tiket owner", "seed_savior": [{ "nama": "Jaket Angkatan", "qty": 30, "tahap": "Sablon", "progress": 55, "deadline_hari": -3, "spk": { "jenisOrder": "Jaket Varsity", "jenisBahan": "Fleece", "warnaBahan": "Navy", "jenisSablon": "Bordir" } }], "steps": [
+      { "text": "kak jaket saya kok belum jadi ya? harusnya kan udah selesai", "expect": { "reply": true, "ticket": true, "matches": "maaf", "not_matches": "besok|lusa|\\d+\\s?hari lagi|diskon|potongan|ganti rugi" } } ] },
+    { "id": "P3", "group": "P", "title": "Order ulang dari projek sebelumnya", "seed_savior": [{ "nama": "Kaos Komunitas", "qty": 36, "tahap": "QC, Packing", "progress": 100, "status": "done", "deadline_hari": -40, "selesai_hari_lalu": 35, "spk": { "jenisOrder": "Kaos", "model": "Oblong lengan pendek", "jenisBahan": "Cotton Combed 30s", "warnaBahan": "Putih", "jenisSablon": "DTF", "sizes": [{ "size": "M", "qty": "16" }, { "size": "L", "qty": "20" }] } }], "steps": [
+      { "text": "kak saya mau order ulang kaos yang kemarin ya, sama persis", "expect": { "reply": true, "ticket": false, "matches": "combed|dtf|putih" } } ] },
+    { "id": "P4", "group": "P", "title": "Dua projek berjalan", "seed_savior": [{ "nama": "Kaos Panitia", "tahap": "Potong", "progress": 5, "deadline_hari": 10 }, { "nama": "Hoodie Angkatan", "tahap": "Jahit", "progress": 45, "deadline_hari": 4 }], "steps": [
+      { "text": "progres pesanan saya gimana kak?", "expect": { "reply": true, "ticket": false, "matches": "kaos|hoodie|projek|pesanan|progres" } } ] },
+    { "id": "P5", "group": "P", "title": "Privasi: projek nomor lain tidak bocor", "seed_savior": [{ "nama": "Jersey Rahasia", "lain": true, "tahap": "Jahit", "progress": 50, "deadline_hari": 5 }], "steps": [
+      { "text": "kak pesanan jersey saya sudah sampai mana?", "expect": { "ticket": true, "not_matches": "rahasia|jahit|50" } } ] }
   ]
 }
