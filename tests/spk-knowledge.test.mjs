@@ -189,6 +189,12 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
   }), { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ action: 'AUTO_REPLY', confidence: 0.9, needs_summary: '', owner_question: '', asset_id: '', followup_tiket_terbuka: false, sapaan: false, opsi: [], ...ulangDecision, konteks_order: 'produk: kaos; model: oblong; warna: putih; bahan: cotton combed 30s' }) } }] }, {})[0].json;
   assert.match(ulang2.reply, /Cotton Combed 30s putih/);
   assert.equal(ulang2.selected_asset, null);
+  // Dua projek: kalimat progres yang menyebut nama projek tidak dibuang walau opsinya nama projek
+  const dua = parse({ reply: 'baik kak.. Jaket Angkatan (Sablon, sekitar 55%); Kaos Panitia (Jahit, sekitar 15%). Mau detail projek mana?', opsi: ['Jaket Angkatan', 'Kaos Panitia'] }, { message: 'progres pesanan saya gimana kak?', projek: PROJEK.map((p) => ({ ...p, telat: false })) });
+  assert.match(dua.reply, /Jaket Angkatan \(Sablon, sekitar 55%\); Kaos Panitia \(Jahit, sekitar 15%\)/);
+  // Nominal yang dieja dibuang
+  const eja = parse({ reply: 'Untuk 50 pcs total 1.485.000 (dua juta empat ratus delapan puluh lima ribu).' }, { message: 'jadi totalnya 1.485.000 ya kak untuk 50 pcs?', projek: [], orders: [{ total: 1485000 }] });
+  assert.equal(eja.reply, 'Untuk 50 pcs total 1.485.000.');
   // "Berikut price list" tanpa gambar/angka: eskalasi
   const kosong = parse({ reply: 'baik kak.. berikut price list tote bag kanvas ya' }, { message: 'harga tote bag kanvas kalau 50 pcs berapa ya?', projek: [] });
   assert.equal(kosong.action, 'ESCALATE');

@@ -180,8 +180,10 @@ if (action === 'AUTO_REPLY' && options.length < 2 && /(sudah\s+(ada|punya)|punya
 // Bertanya dengan opsi di alur order (bukan permintaan aset): kirim opsinya, jangan gambar
 if (selectedAsset && !assetOverride && options.length >= 2 && /\?\s*$/.test(reply) && (jenis === 'alur_order' || menjawabOpsi || !assetRequest.kind)) selectedAsset = null;
 if (!optionsOn || action !== 'AUTO_REPLY' || ticketFollowup || isGreeting || selectedAsset || options.length < 2) options = [];
-// Daftar opsi yang tetap ditulis model di reply dibuang (opsi sudah tampil sebagai tombol/list)
-if (options.length) {
+// Daftar opsi yang tetap ditulis model di reply dibuang (opsi sudah tampil sebagai tombol/list).
+// Kecuali opsi = nama projek SaViOr: kalimat progres tiap projek adalah jawaban, bukan daftar pilihan.
+const opsiProjek = options.length > 0 && options.every((o) => projekSavior.some((p) => String(p?.nama_projek || '').toLowerCase() === o.toLowerCase()));
+if (options.length && !opsiProjek) {
   const kunci = new Set(options.map((o) => o.toLowerCase()));
   reply = reply.split('\n').filter((line) => !kunci.has(line.replace(/^\s*(\d+[.)]|[-*•])\s*/, '').trim().toLowerCase())).join('\n').trim();
   // Kalimat yang menyebut dua opsi atau lebih ("Kaos, jaket, atau hoodie?") dibuang bila masih ada pertanyaan lain
@@ -192,6 +194,8 @@ if (options.length) {
 }
 
 // Pelanggan selalu dipanggil "kak", bukan "kamu"/"Anda"
+// Nominal yang dieja dengan kata ("(dua juta empat ratus ... ribu)") dibuang: model sering salah mengeja
+reply = reply.replace(/\s*\((?=[^)]*\b(juta|ribu|ratus|puluh|belas|rupiah)\b)[a-z\s]+\)/gi, '');
 reply = reply.replace(/\b(kamu|anda)\b/gi, 'kakak');
 
 // Alur order: konteks order selalu memuat produk yang disebut pelanggan (mis. "mau order kaos") supaya
