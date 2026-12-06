@@ -67,8 +67,10 @@ import-spk: backup-workflow
 	$(COMPOSE) restart n8n
 
 # Jalankan sinkron SPK -> knowledge sekarang (tanpa menunggu jadwal 01.00).
+# `n8n execute` menyalakan proses n8n kedua di container yang sama, jadi port Task Broker-nya
+# dipindah agar tidak bentrok dengan n8n yang sedang jalan (5679).
 sync-spk:
-	$(COMPOSE) exec n8n n8n execute --id=$(SPK_ID)
+	$(COMPOSE) exec -e N8N_RUNNERS_BROKER_PORT=5689 n8n n8n execute --id=$(SPK_ID)
 
 # Hanya workflow kirim follow up order (workflow utama tidak disentuh).
 import-followup: backup-workflow
