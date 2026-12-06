@@ -2,7 +2,7 @@
 // "samain kaya gini bisa?" tetapi bot tetap minta "kirim file/gambar referensinya"):
 // - "Normalisasi dan Verifikasi": id pesan yang di-reply (context.id),
 // - "Gabung Konteks Gambar": hasil rpc media_context (null bila database belum dimigrasi),
-// - "Siapkan Keputusan AI": gambar_dari_admin + aturan 36,
+// - "Siapkan Keputusan AI": gambar_dari_admin + aturan 15,
 // - "Parse Keputusan AI": pengaman (tidak minta file desain lagi, tidak kirim ulang gambar, konteks order),
 // - wiring: gambar yang dikirim bot/owner dicatat (rpc record_sent_media), konteks gambar dibaca sebelum AI.
 // Jalankan: node tests/referensi-gambar.test.mjs
@@ -77,16 +77,16 @@ test('Gabung Konteks Gambar: hasil rpc digabung, database lama (rpc belum ada) -
   assert.equal(gabung({}).action, 'classify');
 });
 
-test('Siapkan Keputusan AI: gambar_dari_admin dikirim ke model + aturan 36', () => {
+test('Siapkan Keputusan AI: gambar_dari_admin dikirim ke model + aturan 15', () => {
   const { payload, system, out } = siapkan({ membalas_pesan: true, gambar_dikutip: { ...GAMBAR, asset_path: '/x.jpg' }, gambar_terakhir: GAMBAR });
   assert.equal(payload.gambar_dari_admin.dikutip.asset_id, 'jaket-varsity-custom');
   assert.equal(payload.gambar_dari_admin.dikutip.asset_path, undefined, 'path file tidak perlu dikirim ke model');
   assert.equal(payload.gambar_dari_admin.pelanggan_membalas_pesan, true);
   assert.equal(out.gambarDariAdmin.dikutip.asset_id, 'jaket-varsity-custom');
-  assert.match(system, /36\. GAMBAR DARI ADMIN/);
+  assert.match(system, /15\. GAMBAR DARI ADMIN/);
   assert.match(system, /JANGAN minta kirim file\/gambar desain/);
   assert.match(system, /"Seperti contoh tadi", "Sudah ada desain", "Butuh referensi"/);
-  assert.match(system, /kecuali desainnya gambar yang dikirim admin \(aturan 36\)/);
+  assert.match(system, /kecuali desainnya gambar yang dikirim admin \(aturan 15\)/);
   // tanpa node konteks (workflow lama) atau tanpa gambar: null
   assert.equal(siapkan(undefined).payload.gambar_dari_admin, null);
   assert.equal(siapkan({ membalas_pesan: false, gambar_dikutip: null, gambar_terakhir: null }).payload.gambar_dari_admin, null);
@@ -138,7 +138,7 @@ test('Parse: tanpa gambar dari admin, alur lama tetap (minta file desain)', () =
   const r = parse({ reply: 'Baik kak, silakan kirim file/gambar desainnya ya', konteks_order: 'sudah ada desain; produk: jaket' }, { message: 'Sudah ada desain', gambar: null });
   assert.match(r.reply, /kirim file\/gambar desainnya/);
   assert.equal(r.konteks_order, 'sudah ada desain; produk: jaket');
-  // gambar terakhir ada tapi pelanggan tidak me-reply / memilih: model yang memutuskan (aturan 36b), pengaman diam
+  // gambar terakhir ada tapi pelanggan tidak me-reply / memilih: model yang memutuskan (aturan 15b), pengaman diam
   const r2 = parse({ reply: 'Bisa kak, sudah ada desain yang diinginkan?', opsi: ['Seperti contoh tadi', 'Sudah ada desain', 'Butuh referensi'] }, { message: 'mau order kak', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
   assert.deepEqual(r2.options, ['Seperti contoh tadi', 'Sudah ada desain', 'Butuh referensi']);
 });
@@ -150,7 +150,7 @@ test('Parse: pelanggan me-reply gambar lalu minta contoh lain, gambar lain tetap
   assert.equal(r.selected_asset?.asset_id, 'jaket-varsity-angkatan-navy');
 });
 
-test('Parse 36b: "mau order" setelah gambar contoh, model pakai opsi 23a biasa -> tombol "Seperti contoh tadi" ditambahkan', () => {
+test('Parse 15b: "mau order" setelah gambar contoh, model pakai opsi 9a biasa -> tombol "Seperti contoh tadi" ditambahkan', () => {
   const r = parse({ reply: 'baik.. bisa kak. sudah ada desain atau butuh referensi?', opsi: ['Sudah ada desain', 'Butuh referensi'] },
     { message: 'mau order kak', gambar: { dikutip: null, terakhir: GAMBAR, pelanggan_membalas_pesan: false } });
   assert.deepEqual(r.options, ['Seperti contoh tadi', 'Sudah ada desain', 'Butuh referensi']);
@@ -163,7 +163,7 @@ test('Parse 36b: "mau order" setelah gambar contoh, model pakai opsi 23a biasa -
   assert.deepEqual(parse({ reply: 'bisa kak. sudah ada desain atau butuh referensi?', opsi: ['Sudah ada desain', 'Butuh referensi'] }, { message: 'mau order kak', gambar: null }).options, ['Sudah ada desain', 'Butuh referensi']);
 });
 
-test('Parse: 23a ditanyakan tanpa tombol -> opsi standar dipasang (E3)', () => {
+test('Parse: 9a ditanyakan tanpa tombol -> opsi standar dipasang (E3)', () => {
   const r = parse({ reply: 'baik.. bisa kak. sudah ada desain atau butuh referensi?', opsi: [] }, { message: 'mau order kak', gambar: null });
   assert.deepEqual(r.options, ['Sudah ada desain', 'Butuh referensi']);
   assert.match(r.reply, /sudah ada desain atau butuh referensi\?/);
