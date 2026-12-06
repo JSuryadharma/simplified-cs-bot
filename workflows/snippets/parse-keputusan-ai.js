@@ -297,6 +297,7 @@ if (action === 'ESCALATE' && llmFailReason && sapaanMurni) { action = 'AUTO_REPL
 const penahanOn = !/^(false|0|off|no|tidak)$/i.test(String((() => { try { return $env.WA_ESCALATE_HOLDING_REPLY ?? ''; } catch (e) { return ''; } })()));
 const teksPelanggan = String(ctx.message_text || '');
 const replyPenahan = action !== 'ESCALATE' || !penahanOn ? ''
+  : telatDitanya ? `Mohon maaf kak, ${projekTelat[0].nama_projek || 'pesanannya'} mundur dari jadwal. Sekarang masih di tahap ${String(projekTelat[0].tahap || 'produksi').toLowerCase()}, perkembangannya segera kami kabari ya.`
   : pesanMedia ? 'Baik kak, sudah kami terima. Kami cek dulu ya, nanti segera dikabari.'
   : /harga|biaya|berapa|price|ongkir|total|diskon|nego/i.test(teksPelanggan) ? 'Baik kak, untuk harganya kami hitungkan dulu ya. Nanti segera kami kabari.'
   : tanyaPesananSendiri ? 'Baik kak, kami cek dulu pesanannya ya. Nanti segera kami kabari.'

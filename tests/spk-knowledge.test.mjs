@@ -163,6 +163,10 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
     assert.equal(salah.reply, 'Mohon maaf kak, Jaket Angkatan mundur dari jadwal. Sekarang masih di tahap sablon, sekitar 55%. Perkembangannya segera kami kabari ya.');
     assert.equal(salah.buka_tiket, true);
   }
+  // Model memilih ESCALATE untuk projek telat: balasan penahan tetap minta maaf
+  const esk = parse({ action: 'ESCALATE', jenis: 'eskalasi', reply: '' }, { message: 'kak jaket saya kok belum jadi ya? harusnya kan udah selesai' });
+  assert.equal(esk.action, 'ESCALATE');
+  assert.match(esk.reply_penahan, /Mohon maaf kak, Jaket Angkatan mundur dari jadwal/);
   const benar = parse({ reply: 'baik kak.. mohon maaf ya, jaket angkatan masih di tahap sablon sekitar 55%, sudah lewat 3 hari dari jadwal. Perkembangannya segera kami kabari.' }, { message: 'kak jaket saya kok belum jadi ya?' });
   assert.match(benar.reply, /sudah lewat 3 hari/, 'balasan model yang benar tidak diganti');
 
