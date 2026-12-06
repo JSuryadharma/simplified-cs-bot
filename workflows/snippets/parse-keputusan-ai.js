@@ -155,6 +155,14 @@ const projekTelat = projekSavior.filter((p) => p && p.telat === true);
 const tanyaProgres = tanyaPesananSendiri || /sampai\s+mana|progres|progress|udah\s+jadi|sudah\s+jadi|kapan\s+(jadi|selesai|beres)|lama\s+(banget|sekali|bgt)|belum\s+jadi|blm\s+jadi|telat|molor|mundur|deadline/i.test(String(ctx.message_text || ''));
 const telatDitanya = projekTelat.length > 0 && tanyaProgres;
 let bukaTiket = action === 'AUTO_REPLY' && !ticketFollowup && (pesanMedia || hargaDitunda || telatDitanya || (!isGreeting && (jenis === 'komplain' || kalimatJanji.some((k) => janjiCek.test(k)))));
+// Projek telat: balasan wajib minta maaf dan tidak boleh memuat tanggal/perkiraan selesai (model kadang
+// menulis "perkiraan selesai 12 Desember"). Bila dilanggar, pakai balasan baku dari data projek.
+if (action === 'AUTO_REPLY' && telatDitanya && (!/maaf/i.test(reply) || /\b\d{1,2}\s+(jan|feb|mar|apr|mei|jun|jul|agu|agt|sep|okt|nov|des)[a-z]*\b|perkiraan\s+selesai|estimasi|besok|lusa|minggu\s+depan|\d+\s*hari\s+lagi/i.test(reply))) {
+  const p = projekTelat[0];
+  reply = `Mohon maaf kak, ${p.nama_projek || 'pesanannya'} mundur dari jadwal. Sekarang masih di tahap ${String(p.tahap || 'produksi').toLowerCase()}` +
+    (Number.isFinite(Number(p.progress_persen)) && p.progress_persen !== null ? `, sekitar ${p.progress_persen}%` : '') + '. Perkembangannya segera kami kabari ya.';
+  parsed.opsi = [];
+}
 if (bukaTiket && telatDitanya && !String(parsed.owner_question || '').trim()) {
   parsed.owner_question = projekTelat.slice(0, 3).map((p) => `Projek ${p.nama_projek || '-'} lewat deadline ${p.telat_hari || '?'} hari (tahap ${p.tahap || '-'}, ${p.progress_persen ?? '?'}%).`).join(' ') +
     ' Pelanggan menanyakan progress. Mohon kabari estimasi selesai.';

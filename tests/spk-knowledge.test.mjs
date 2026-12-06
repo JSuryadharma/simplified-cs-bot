@@ -157,6 +157,15 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
   assert.equal(telat.buka_tiket, true);
   assert.match(telat.owner_question, /Projek Jaket Angkatan lewat deadline 3 hari \(tahap Sablon, 55%\)/);
 
+  // Model menulis tanggal perkiraan / tidak minta maaf untuk projek telat: diganti balasan baku dari data
+  for (const r of ['Jaket Angkatan masih di tahap Sablon, sekitar 55% selesai. Perkiraan selesai 12 Desember 2026.', 'Mohon maaf kak, insyaallah selesai besok ya.']) {
+    const salah = parse({ reply: r }, { message: 'kak jaket saya kok belum jadi ya? harusnya kan udah selesai' });
+    assert.equal(salah.reply, 'Mohon maaf kak, Jaket Angkatan mundur dari jadwal. Sekarang masih di tahap sablon, sekitar 55%. Perkembangannya segera kami kabari ya.');
+    assert.equal(salah.buka_tiket, true);
+  }
+  const benar = parse({ reply: 'baik kak.. mohon maaf ya, jaket angkatan masih di tahap sablon sekitar 55%, sudah lewat 3 hari dari jadwal. Perkembangannya segera kami kabari.' }, { message: 'kak jaket saya kok belum jadi ya?' });
+  assert.match(benar.reply, /sudah lewat 3 hari/, 'balasan model yang benar tidak diganti');
+
   const tepat = parse({ reply: 'Kaos panitianya sekarang di tahap jahit kak, sekitar 15%, deadline 12 Desember.' }, { message: 'kak pesanan saya sudah sampai mana ya?', projek: [PROJEK[1]] });
   assert.equal(tepat.action, 'AUTO_REPLY');
   assert.equal(tepat.buka_tiket, false, 'belum telat: tidak perlu tiket');
