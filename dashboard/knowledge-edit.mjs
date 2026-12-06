@@ -24,6 +24,25 @@ export const KB_CATEGORY_LABELS = {
   lainnya: 'Di luar label lain',
 };
 
+// Waktu knowledge untuk menu Knowledge dashboard (ISO, '' bila tidak ada):
+//   added_at   = kapan ditambahkan: created_at (sinkron SPK) atau imported_at (impor dataset / chat),
+//   updated_at = kapan isinya terakhir berubah: edit di dashboard (edited_at) atau perubahan dari SPK,
+//                diambil yang paling baru,
+//   synced_at  = sinkron SPK terakhir (hanya knowledge Order / SPK).
+export function knowledgeTimes(pl) {
+  const p = pl || {};
+  const added = String(p.created_at || p.imported_at || '');
+  const updated = [p.edited_at, p.updated_at].map((v) => String(v || '')).filter(Boolean).sort().pop() || '';
+  return { added_at: added, updated_at: updated && updated !== added ? updated : '', synced_at: String(p.synced_at || '') };
+}
+
+// Judul untuk knowledge tanpa pertanyaan (contoh_projek dari SPK): "Kaos · Oblong · Cotton Combed 30s · DTF".
+export function knowledgeTitle(pl) {
+  const p = pl || {};
+  if (p.content_type !== 'contoh_projek') return '';
+  return [p.jenis_order, p.model, p.bahan, p.sablon].map((v) => String(v || '').trim()).filter(Boolean).join(' · ') || 'Contoh projek';
+}
+
 export const KB_TEXT_TYPES = ['chat_qa', 'price_list', 'price_reference'];
 
 export function toList(value) {
@@ -44,6 +63,7 @@ export function knowledgeText({ question, answer, products, tags }) {
 export function buildEdit(body, current, now = new Date().toISOString()) {
   const cur = current || {};
   if (cur.content_type === 'image_asset') return { error: 'Aset gambar belum bisa diedit dari sini.' };
+  if (cur.source === 'savior_spk') return { error: 'Knowledge Order / SPK diperbarui otomatis dari aplikasi SaViOr setiap hari, jadi tidak diedit dari sini.' };
   const pick = (key) => (body && body[key] !== undefined ? body[key] : undefined);
   const question = String(pick('question') ?? cur.question ?? '').trim();
   const answer = String(pick('answer') ?? cur.answer ?? '').trim();

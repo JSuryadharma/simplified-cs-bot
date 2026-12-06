@@ -54,6 +54,11 @@ Bila izin baca belum diberikan, eksekusi berhenti di *Gagal Baca SPK* dan knowle
 balasan bot tetap jalan (projek_savior kosong). Jalankan `make db-grant-savior` lagi bila tabel
 `production_spk` baru dibuat aplikasi SaViOr setelahnya.
 
+Dashboard WA, menu **Knowledge**: knowledge ini tampil di label tersendiri **Order / SPK** (paling atas) dengan
+tanda *Otomatis dari SPK* dan tidak bisa diedit dari dashboard. Setiap knowledge menampilkan **Ditambah** (pertama kali
+masuk), **Diupdate** (terakhir isinya berubah) dan, untuk Order / SPK, **Sinkron terakhir**. Node *Ambil Waktu SPK
+Lama* membaca waktu point lama supaya waktu ditambah tetap dan waktu diupdate hanya berganti bila isinya berubah.
+
 Pengaturan: `SPK_KNOWLEDGE_BULAN` (default 24) membatasi SPK yang diubah dalam N bulan terakhir.
 Jadwal 01.00 diubah di node *Setiap Hari 01.00*. Point `savior_spk` ditimpa setiap sinkron, jadi edit
 manual di menu Knowledge dashboard untuk point ini akan hilang.

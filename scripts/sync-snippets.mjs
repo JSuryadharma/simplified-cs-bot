@@ -22,6 +22,7 @@ export const SNIPPETS = {
 };
 export const SNIPPETS_SPK = {
   'spk-ke-knowledge.js': 'Bangun Knowledge SPK',
+  'buat-points-spk.js': 'Buat Points SPK',
 };
 
 const check = process.argv.includes('--check');

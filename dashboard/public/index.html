@@ -324,6 +324,8 @@
   .kb-card .q { font-weight: 700; flex: 1; min-width: 0; }
   .kb-card .a { white-space: pre-wrap; line-height: 1.45; }
   .kb-card .meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
+  .kb-card .kb-time { font-size: 11.5px; }
+  .tag-spk { background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
   .kb-form { display: grid; gap: 10px; }
   .kb-form label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
   .kb-form input[type=text], .kb-form select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: var(--ink); background: var(--panel); width: 100%; }
@@ -606,6 +608,12 @@ function fmtDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+}
+function fmtDateYear(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return String(iso);
+  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 function fmtRelative(iso) {
   const d = new Date(iso);
@@ -1115,12 +1123,15 @@ async function loadOrderSummary() {
 }
 
 /* ---------- Knowledge ---------- */
-const KB_TYPE = { chat_qa: 'Tanya jawab', price_list: 'Price list resmi', price_reference: 'Referensi harga (owner)', image_asset: 'Aset gambar' };
+const KB_TYPE = { chat_qa: 'Tanya jawab', price_list: 'Price list resmi', price_reference: 'Referensi harga (owner)', image_asset: 'Aset gambar', contoh_projek: 'Contoh projek dari SPK' };
 const KB_KIND = { size_chart: 'Size chart', katalog: 'Katalog', price_list: 'Price list', contoh_produk: 'Foto produk', contoh_desain: 'Contoh desain', referensi_model: 'Referensi model', referensi_ukuran: 'Referensi ukuran', referensi_detail: 'Detail' };
 const kb = { files: [], mode: 'append', data: null, cat: 'all', query: '', loaded: false, editing: null, saving: false };
 const KB_TEXT_TYPES = ['chat_qa', 'price_list', 'price_reference'];
 // Label aset gambar yang bukan label knowledge teks
-const KB_EXTRA_LABELS = { contoh: 'Foto contoh produk dan desain' };
+const KB_EXTRA_LABELS = { contoh: 'Foto contoh produk dan desain', contoh_projek: 'Otomatis dari SPK aplikasi SaViOr, disinkron setiap hari 01.00 WIB' };
+// Nama tampilan label yang beda dari id-nya; label ini ditaruh paling atas
+const KB_LABEL_NAMES = { contoh_projek: 'Order / SPK' };
+const KB_SPK_SOURCE = 'savior_spk';
 
 function kbAddFiles(list) {
   for (const f of list) if (!kb.files.some((x) => x.name === f.name && x.size === f.size)) kb.files.push(f);
@@ -1278,7 +1289,7 @@ async function kbSearch() {
   }
 }
 
-const kbLabelName = (id) => id ? id.replace(/_/g, ' ') : 'tanpa label';
+const kbLabelName = (id) => KB_LABEL_NAMES[id] || (id ? id.replace(/_/g, ' ') : 'tanpa label');
 
 function kbLabels() {
   const d = kb.data;
@@ -1288,7 +1299,8 @@ function kbLabels() {
   for (const a of d.assets) assetCount[a.category || ''] = (assetCount[a.category || ''] || 0) + 1;
   const known = (d.categories || []).map((c) => c.id);
   const desc = Object.fromEntries((d.categories || []).map((c) => [c.id, c.description]));
-  const ids = [...known, ...Object.keys(count).filter((c) => !known.includes(c)), ...Object.keys(assetCount).filter((c) => !known.includes(c) && !(c in count))];
+  const ids = [...known, ...Object.keys(count).filter((c) => !known.includes(c)), ...Object.keys(assetCount).filter((c) => !known.includes(c) && !(c in count))]
+    .sort((a, b) => (b in KB_LABEL_NAMES) - (a in KB_LABEL_NAMES));
   return ids.map((id) => ({ id, name: kbLabelName(id), description: desc[id] || KB_EXTRA_LABELS[id] || '', items: count[id] || 0, assets: assetCount[id] || 0 }))
     .filter((l) => l.items || l.assets);
 }
@@ -1302,17 +1314,28 @@ function kbRenderLabels() {
     labels.map((l) => btn(l.id, l.name, l.items + (l.assets ? ' · ' + l.assets + ' 🖼' : ''), l.description)).join('');
 }
 
+// "Ditambah 6 Des 01.00 · Diupdate 7 Des 01.00 · Sinkron 8 Des 01.00" (waktu dari payload Qdrant)
+function kbTimes(it) {
+  const t = [];
+  if (it.added_at) t.push('Ditambah ' + fmtDateYear(it.added_at));
+  if (it.updated_at) t.push('Diupdate ' + fmtDateYear(it.updated_at));
+  if (it.synced_at && it.synced_at !== it.updated_at && it.synced_at !== it.added_at) t.push('Sinkron terakhir ' + fmtDateYear(it.synced_at));
+  return t.length ? '<div class="meta kb-time">' + t.map((x) => '<span>' + esc(x) + '</span>').join('<span>·</span>') + '</div>'
+    : '<div class="meta kb-time"><span>Waktu ditambah belum tercatat (diimpor sebelum fitur ini)</span></div>';
+}
+
 function kbCardView(it) {
   const tags = String(it.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
+  const spk = it.source === KB_SPK_SOURCE;
   return '<div class="kb-card" data-pid="' + esc(it.point_id) + '"><div class="top"><div class="q">' + esc(it.question) + '</div>' +
-    '<button class="btn ghost sm" data-act="edit">Edit</button></div>' +
+    (spk ? '<span class="badge tag-spk" title="Diperbarui otomatis dari SPK SaViOr, tidak diedit di sini">Otomatis dari SPK</span>' : '<button class="btn ghost sm" data-act="edit">Edit</button>') + '</div>' +
     '<div class="a">' + esc(it.answer) + '</div>' +
     '<div class="meta">' + (kb.cat === 'all' ? '<span class="badge ' + (it.auto_reply ? 'tag-ok' : 'tag-ref') + '">' + esc(kbLabelName(it.category)) + '</span>' : '') +
     '<span>' + esc(KB_TYPE[it.type] || it.type) + '</span>' +
     (it.auto_reply ? '' : '<span class="badge tag-ref">hanya untuk owner</span>') +
     ((it.products || []).length ? '<span>· Produk: ' + esc(it.products.join(', ')) + '</span>' : '') +
     (tags.length ? '<span>· Tag: ' + esc(tags.join(', ')) + '</span>' : '') +
-    (it.edited_at ? '<span>· diedit ' + esc(fmtDate(it.edited_at)) + '</span>' : '') + '</div></div>';
+    '</div>' + kbTimes(it) + '</div>';
 }
 
 function kbCardEdit(it) {
