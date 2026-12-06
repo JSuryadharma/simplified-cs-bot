@@ -155,6 +155,14 @@ const projekTelat = projekSavior.filter((p) => p && p.telat === true);
 const tanyaProgres = tanyaPesananSendiri || /sampai\s+mana|progres|progress|udah\s+jadi|sudah\s+jadi|kapan\s+(jadi|selesai|beres)|lama\s+(banget|sekali|bgt)|belum\s+jadi|blm\s+jadi|telat|molor|mundur|deadline/i.test(String(ctx.message_text || ''));
 const telatDitanya = projekTelat.length > 0 && tanyaProgres;
 let bukaTiket = action === 'AUTO_REPLY' && !ticketFollowup && (pesanMedia || hargaDitunda || telatDitanya || (!isGreeting && (jenis === 'komplain' || kalimatJanji.some((k) => janjiCek.test(k)))));
+// Projek telat: balasan wajib minta maaf dan tidak boleh memuat tanggal/perkiraan selesai (model kadang
+// menulis "perkiraan selesai 12 Desember"). Bila dilanggar, pakai balasan baku dari data projek.
+if (action === 'AUTO_REPLY' && telatDitanya && (!/maaf/i.test(reply) || /\b\d{1,2}\s+(jan|feb|mar|apr|mei|jun|jul|agu|agt|sep|okt|nov|des)[a-z]*\b|perkiraan\s+selesai|estimasi|besok|lusa|minggu\s+depan|\d+\s*hari\s+lagi/i.test(reply))) {
+  const p = projekTelat[0];
+  reply = `Mohon maaf kak, ${p.nama_projek || 'pesanannya'} mundur dari jadwal. Sekarang masih di tahap ${String(p.tahap || 'produksi').toLowerCase()}` +
+    (Number.isFinite(Number(p.progress_persen)) && p.progress_persen !== null ? `, sekitar ${p.progress_persen}%` : '') + '. Perkembangannya segera kami kabari ya.';
+  parsed.opsi = [];
+}
 if (bukaTiket && telatDitanya && !String(parsed.owner_question || '').trim()) {
   parsed.owner_question = projekTelat.slice(0, 3).map((p) => `Projek ${p.nama_projek || '-'} lewat deadline ${p.telat_hari || '?'} hari (tahap ${p.tahap || '-'}, ${p.progress_persen ?? '?'}%).`).join(' ') +
     ' Pelanggan menanyakan progress. Mohon kabari estimasi selesai.';
@@ -167,13 +175,15 @@ let options = (Array.isArray(parsed.opsi) ? parsed.opsi : [])
   .map((o) => String(o || '').replace(/^\s*(\d+[.)]|[-*•])\s*/, '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim())
   .filter((o) => o && o.length <= 72);
 options = options.filter((o, i) => options.findIndex((x) => x.toLowerCase() === o.toLowerCase()) === i).slice(0, 10);
-// Langkah 23a ditanyakan tanpa tombol ("sudah ada desain atau butuh referensi?"): pasang opsi standarnya
+// Langkah 9a ditanyakan tanpa tombol ("sudah ada desain atau butuh referensi?"): pasang opsi standarnya
 if (action === 'AUTO_REPLY' && options.length < 2 && /(sudah\s+(ada|punya)|punya)\s+desain/i.test(reply) && /referensi/i.test(reply) && /\?\s*$/.test(reply)) options = ['Sudah ada desain', 'Butuh referensi'];
 // Bertanya dengan opsi di alur order (bukan permintaan aset): kirim opsinya, jangan gambar
 if (selectedAsset && !assetOverride && options.length >= 2 && /\?\s*$/.test(reply) && (jenis === 'alur_order' || menjawabOpsi || !assetRequest.kind)) selectedAsset = null;
 if (!optionsOn || action !== 'AUTO_REPLY' || ticketFollowup || isGreeting || selectedAsset || options.length < 2) options = [];
-// Daftar opsi yang tetap ditulis model di reply dibuang (opsi sudah tampil sebagai tombol/list)
-if (options.length) {
+// Daftar opsi yang tetap ditulis model di reply dibuang (opsi sudah tampil sebagai tombol/list).
+// Kecuali opsi = nama projek SaViOr: kalimat progres tiap projek adalah jawaban, bukan daftar pilihan.
+const opsiProjek = options.length > 0 && options.every((o) => projekSavior.some((p) => String(p?.nama_projek || '').toLowerCase() === o.toLowerCase()));
+if (options.length && !opsiProjek) {
   const kunci = new Set(options.map((o) => o.toLowerCase()));
   reply = reply.split('\n').filter((line) => !kunci.has(line.replace(/^\s*(\d+[.)]|[-*•])\s*/, '').trim().toLowerCase())).join('\n').trim();
   // Kalimat yang menyebut dua opsi atau lebih ("Kaos, jaket, atau hoodie?") dibuang bila masih ada pertanyaan lain
@@ -184,6 +194,8 @@ if (options.length) {
 }
 
 // Pelanggan selalu dipanggil "kak", bukan "kamu"/"Anda"
+// Nominal yang dieja dengan kata ("(dua juta empat ratus ... ribu)") dibuang: model sering salah mengeja
+reply = reply.replace(/\s*\((?=[^)]*\b(juta|ribu|ratus|puluh|belas|rupiah)\b)[a-z\s]+\)/gi, '');
 reply = reply.replace(/\b(kamu|anda)\b/gi, 'kakak');
 
 // Alur order: konteks order selalu memuat produk yang disebut pelanggan (mis. "mau order kaos") supaya
@@ -194,7 +206,7 @@ const produkDisebut = PRODUK_ORDER.find((p) => new RegExp('\\b' + p + '\\b', 'i'
 if (action === 'AUTO_REPLY' && (jenis === 'alur_order' || options.some((o) => /sudah ada desain/i.test(o))) && produkDisebut && !/produk:/i.test(konteksOrder)) {
   konteksOrder = ('produk: ' + produkDisebut + (konteksOrder ? '; ' + konteksOrder : '')).trim();
 }
-// GAMBAR DARI ADMIN (aturan 36): pelanggan me-reply gambar contoh yang dikirim admin/owner, atau mengetuk
+// GAMBAR DARI ADMIN (aturan 15): pelanggan me-reply gambar contoh yang dikirim admin/owner, atau mengetuk
 // "Seperti contoh tadi". Gambar itu sudah jadi referensi desain: jangan minta file/gambar desain lagi,
 // jangan kirim ulang gambar yang sama, dan konteks order mencatat desainnya.
 const gambarAdmin = prep.gambarDariAdmin || null;
@@ -224,7 +236,7 @@ if (gambarRef && action === 'AUTO_REPLY' && !pesanMedia && !ticketFollowup) {
   }
 }
 // Aturan 36b: pelanggan hanya bilang mau order tidak lama setelah admin mengirim gambar contoh. Model kadang
-// memakai opsi 23a biasa; tombol "Seperti contoh tadi" selalu ditambahkan dan konteks mencatat gambarnya.
+// memakai opsi 9a biasa; tombol "Seperti contoh tadi" selalu ditambahkan dan konteks mencatat gambarnya.
 const terakhirAdmin = gambarAdmin && gambarAdmin.terakhir;
 if (!gambarRef && terakhirAdmin && terakhirAdmin.asset_id && Number(terakhirAdmin.menit_lalu ?? 0) <= 1440 && action === 'AUTO_REPLY' &&
     options.some((o) => /^sudah ada desain$/i.test(o)) && !options.some((o) => /contoh tadi/i.test(o))) {
@@ -242,14 +254,17 @@ for (const g of [gambarRef, gambarAdmin && gambarAdmin.terakhir]) {
 }
 const idGambarRef = (gambarRef && gambarRef.asset_id) || (terakhirAdmin && terakhirAdmin.asset_id) || '';
 if (idGambarRef) konteksOrder = konteksOrder.replace(/desain:\s*(contoh\s+)?gambar\s+dari\s+admin/i, 'desain: contoh ' + idGambarRef);
-// Langkah 23f: produk, model, dan warna sudah diketahui tetapi model AI tidak memilih gambar: kirim contoh
+// Langkah 9f: produk, model, dan warna sudah diketahui tetapi model AI tidak memilih gambar: kirim contoh
 // produk yang sama yang paling mirip (warna disebut di deskripsi diutamakan)
 const kLower = konteksOrder.toLowerCase();
-// Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 23f
+// Warna baru diketahui di pesan ini (konteks sebelumnya belum punya warna): saatnya langkah 9f
 const konteksSebelumnya = [menjawabOpsi && menjawabOpsi.konteks, ...(ctx.recent_messages || []).map((m) => m.konteks_order)].filter(Boolean).join('; ').toLowerCase();
 const baruTahuWarna = /warna:/.test(kLower) && !/warna:/.test(konteksSebelumnya);
-// Order ulang (aturan 39): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain
-if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh tadi:|order ulang/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
+// Order ulang (aturan 18): desainnya projek sebelumnya, jadi tidak dikirimi contoh desain lain. Dikenali dari
+// konteks "order ulang:" atau dari pesan pelanggan yang punya projek SaViOr (model kadang lupa menulis tagnya).
+const orderUlang = /order ulang/.test(kLower + '; ' + konteksSebelumnya) || (projekSavior.length > 0 &&
+  /order\s+(ulang|lagi)|pesan\s+(ulang|lagi)|repeat\s*order|re-?order|(sama|persis|kaya|kayak|seperti)\s+(yang\s+)?(kemarin|kmrn|sebelumnya|dulu|lalu)/i.test(String(ctx.message_text || '')));
+if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !orderUlang && !/desain:|contoh tadi:/.test(kLower + '; ' + konteksSebelumnya) && (jenis === 'alur_order' || /produk:/.test(konteksSebelumnya)) && /produk:/.test(kLower) && /model:/.test(kLower) && /warna:/.test(kLower) && (baruTahuWarna || !/[?]\s*$/.test(reply.replace(/belum ada contoh[^?]*\?/i, '')) || /bentukan|yang mirip|contoh/i.test(reply))) {
   const produk = (kLower.match(/produk:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const warna = (kLower.match(/warna:\s*([a-z ]+?)([;,]|$)/) || [])[1]?.trim() || '';
   const model = (kLower.match(/model:\s*([a-z -]+?)([;,]|$)/) || [])[1]?.trim() || '';
@@ -264,6 +279,13 @@ if (action === 'AUTO_REPLY' && !selectedAsset && !gambarRef && !/desain:|contoh 
   }
 }
 
+// "Berikut price list/daftar harga/size chart ..." tanpa gambar dan tanpa angka = pelanggan tidak menerima apa-apa:
+// owner yang menjawab
+if (action === 'AUTO_REPLY' && !selectedAsset && /\bberikut\b/i.test(reply) && /price\s*-?\s*list|daftar\s+harga|harga|size\s*-?\s*chart|katalog|contoh|gambar|foto/i.test(reply) && !/\d/.test(reply)) {
+  action = 'ESCALATE';
+  if (!String(parsed.owner_question || '').trim()) parsed.owner_question = 'Pelanggan bertanya: ' + ctx.message_text + '. Mohon kirim jawaban/gambarnya.';
+}
+
 // Emoji 🤗 tidak pernah dikirim ke pelanggan (permintaan owner), walau model menuliskannya
 reply = reply.replace(/\s*🤗/gu, '').trim();
 
@@ -275,6 +297,7 @@ if (action === 'ESCALATE' && llmFailReason && sapaanMurni) { action = 'AUTO_REPL
 const penahanOn = !/^(false|0|off|no|tidak)$/i.test(String((() => { try { return $env.WA_ESCALATE_HOLDING_REPLY ?? ''; } catch (e) { return ''; } })()));
 const teksPelanggan = String(ctx.message_text || '');
 const replyPenahan = action !== 'ESCALATE' || !penahanOn ? ''
+  : telatDitanya ? `Mohon maaf kak, ${projekTelat[0].nama_projek || 'pesanannya'} mundur dari jadwal. Sekarang masih di tahap ${String(projekTelat[0].tahap || 'produksi').toLowerCase()}, perkembangannya segera kami kabari ya.`
   : pesanMedia ? 'Baik kak, sudah kami terima. Kami cek dulu ya, nanti segera dikabari.'
   : /harga|biaya|berapa|price|ongkir|total|diskon|nego/i.test(teksPelanggan) ? 'Baik kak, untuk harganya kami hitungkan dulu ya. Nanti segera kami kabari.'
   : tanyaPesananSendiri ? 'Baik kak, kami cek dulu pesanannya ya. Nanti segera kami kabari.'

@@ -3,7 +3,7 @@
 //   -> upsert Qdrant -> hapus point savior_spk lama; gagal baca (izin belum ada) = knowledge lama tidak dihapus,
 // - "Bangun Knowledge SPK": pengelompokan, id tetap, tidak ada data pelanggan di Qdrant,
 // - receive_customer -> projek_savior (progress per pelanggan dibaca langsung, tidak lewat Qdrant),
-// - prompt (aturan 37-39) dan pengaman: projek lewat deadline yang ditanyakan membuka tiket owner.
+// - prompt (aturan 16-18) dan pengaman: projek lewat deadline yang ditanyakan membuka tiket owner.
 // Jalankan: node tests/spk-knowledge.test.mjs
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -122,7 +122,7 @@ const PROJEK = [
   { nama_projek: 'Kaos Panitia', qty: 48, status: 'sedang dikerjakan', tahap: 'Jahit', progress_persen: 15, deadline: '2026-12-12', sisa_hari: 6, telat: false },
 ];
 
-test('prompt: projek_savior ikut dikirim + aturan 37-39', () => {
+test('prompt: projek_savior ikut dikirim + aturan 16-18', () => {
   const $ = stub({
     'Cari Knowledge Qdrant': { result: { points: [] } },
     'Hasil Customer': { customer_name: 'Pelanggan 1', message_text: 'kak pesanan saya sampai mana?', recent_messages: [], orders: [], projek_savior: PROJEK },
@@ -132,9 +132,9 @@ test('prompt: projek_savior ikut dikirim + aturan 37-39', () => {
   const payload = JSON.parse(out.requestBody.messages[1].content);
   const system = out.requestBody.messages[0].content;
   assert.deepEqual(payload.projek_savior, PROJEK);
-  assert.match(system, /37\. PROGRESS PROJEK \(projek_savior/);
-  assert.match(system, /38\. CONTOH PROJEK \(knowledge content_type "contoh_projek"\)/);
-  assert.match(system, /39\. ORDER ULANG/);
+  assert.match(system, /16\. PROGRESS PROJEK \(projek_savior/);
+  assert.match(system, /17\. CONTOH PROJEK \(knowledge content_type "contoh_projek"\)/);
+  assert.match(system, /18\. ORDER ULANG/);
   assert.match(system, /Jangan pernah menyebut atau menebak projek\/pelanggan lain/);
   // Tanpa field (database belum dimigrasi): array kosong
   const $2 = stub({ 'Cari Knowledge Qdrant': { result: { points: [] } }, 'Hasil Customer': { message_text: 'halo', orders: [] }, 'Normalisasi dan Verifikasi': { text: 'halo' } });
@@ -157,6 +157,19 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
   assert.equal(telat.buka_tiket, true);
   assert.match(telat.owner_question, /Projek Jaket Angkatan lewat deadline 3 hari \(tahap Sablon, 55%\)/);
 
+  // Model menulis tanggal perkiraan / tidak minta maaf untuk projek telat: diganti balasan baku dari data
+  for (const r of ['Jaket Angkatan masih di tahap Sablon, sekitar 55% selesai. Perkiraan selesai 12 Desember 2026.', 'Mohon maaf kak, insyaallah selesai besok ya.']) {
+    const salah = parse({ reply: r }, { message: 'kak jaket saya kok belum jadi ya? harusnya kan udah selesai' });
+    assert.equal(salah.reply, 'Mohon maaf kak, Jaket Angkatan mundur dari jadwal. Sekarang masih di tahap sablon, sekitar 55%. Perkembangannya segera kami kabari ya.');
+    assert.equal(salah.buka_tiket, true);
+  }
+  // Model memilih ESCALATE untuk projek telat: balasan penahan tetap minta maaf
+  const esk = parse({ action: 'ESCALATE', jenis: 'eskalasi', reply: '' }, { message: 'kak jaket saya kok belum jadi ya? harusnya kan udah selesai' });
+  assert.equal(esk.action, 'ESCALATE');
+  assert.match(esk.reply_penahan, /Mohon maaf kak, Jaket Angkatan mundur dari jadwal/);
+  const benar = parse({ reply: 'baik kak.. mohon maaf ya, jaket angkatan masih di tahap sablon sekitar 55%, sudah lewat 3 hari dari jadwal. Perkembangannya segera kami kabari.' }, { message: 'kak jaket saya kok belum jadi ya?' });
+  assert.match(benar.reply, /sudah lewat 3 hari/, 'balasan model yang benar tidak diganti');
+
   const tepat = parse({ reply: 'Kaos panitianya sekarang di tahap jahit kak, sekitar 15%, deadline 12 Desember.' }, { message: 'kak pesanan saya sudah sampai mana ya?', projek: [PROJEK[1]] });
   assert.equal(tepat.action, 'AUTO_REPLY');
   assert.equal(tepat.buka_tiket, false, 'belum telat: tidak perlu tiket');
@@ -173,6 +186,22 @@ test('pengaman: progress dari projek_savior boleh dijawab otomatis; yang lewat d
   }), { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ action: 'AUTO_REPLY', confidence: 0.9, needs_summary: '', owner_question: '', asset_id: '', followup_tiket_terbuka: false, sapaan: false, opsi: [], ...ulangDecision }) } }] }, {})[0].json;
   assert.match(ulang.reply, /Cotton Combed 30s putih/);
   assert.equal(ulang.selected_asset, null, 'tidak mengirim gambar contoh lain saat order ulang');
+  // Tanpa tag "order ulang:" di konteks (model lupa): tetap dikenali dari pesan + projek_savior
+  const ulang2 = new Function('$', '$json', '$env', node(main, 'Parse Keputusan AI').parameters.jsCode)(stub({
+    'Hasil Customer': { customer_phone: '6281200000001', message_text: 'kak saya mau order ulang kaos yang kemarin ya, sama persis', orders: [], recent_messages: [], projek_savior: PROJEK },
+    'Siapkan Keputusan AI': { knowledge: [{ content_type: 'image_asset', asset_id: 'kaos-tosca', asset_path: '/x.jpg', mime_type: 'image/jpeg', asset_kind: 'contoh_produk', asset_detail: 'contoh_produk', produk: 'kaos', asset_description: 'kaos tosca' }], assetRequest: {}, gambarDariAdmin: null },
+  }), { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ action: 'AUTO_REPLY', confidence: 0.9, needs_summary: '', owner_question: '', asset_id: '', followup_tiket_terbuka: false, sapaan: false, opsi: [], ...ulangDecision, konteks_order: 'produk: kaos; model: oblong; warna: putih; bahan: cotton combed 30s' }) } }] }, {})[0].json;
+  assert.match(ulang2.reply, /Cotton Combed 30s putih/);
+  assert.equal(ulang2.selected_asset, null);
+  // Dua projek: kalimat progres yang menyebut nama projek tidak dibuang walau opsinya nama projek
+  const dua = parse({ reply: 'baik kak.. Jaket Angkatan (Sablon, sekitar 55%); Kaos Panitia (Jahit, sekitar 15%). Mau detail projek mana?', opsi: ['Jaket Angkatan', 'Kaos Panitia'] }, { message: 'progres pesanan saya gimana kak?', projek: PROJEK.map((p) => ({ ...p, telat: false })) });
+  assert.match(dua.reply, /Jaket Angkatan \(Sablon, sekitar 55%\); Kaos Panitia \(Jahit, sekitar 15%\)/);
+  // Nominal yang dieja dibuang
+  const eja = parse({ reply: 'Untuk 50 pcs total 1.485.000 (dua juta empat ratus delapan puluh lima ribu).' }, { message: 'jadi totalnya 1.485.000 ya kak untuk 50 pcs?', projek: [], orders: [{ total: 1485000 }] });
+  assert.equal(eja.reply, 'Untuk 50 pcs total 1.485.000.');
+  // "Berikut price list" tanpa gambar/angka: eskalasi
+  const kosong = parse({ reply: 'baik kak.. berikut price list tote bag kanvas ya' }, { message: 'harga tote bag kanvas kalau 50 pcs berapa ya?', projek: [] });
+  assert.equal(kosong.action, 'ESCALATE');
 
   const lain = parse({ reply: 'Halo kak, ada yang bisa kami bantu?', jenis: 'sapaan', sapaan: true }, { message: 'halo kak' });
   assert.equal(lain.buka_tiket, false, 'sapaan dari pelanggan dengan projek telat tidak membuka tiket');
