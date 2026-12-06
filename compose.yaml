@@ -63,6 +63,8 @@ x-n8n-env: &n8n-env
   # Opsi jawaban dari AI (tombol/list WA) saat bot bertanya dengan pilihan jelas; false = matikan
   WA_KNOWLEDGE_OPTIONS: ${WA_KNOWLEDGE_OPTIONS:-true}
   OPENROUTER_EMBEDDING_MODEL: ${OPENROUTER_EMBEDDING_MODEL:-openai/text-embedding-3-small}
+  # Sinkron harian SPK SaViOr ke knowledge: SPK yang diubah dalam N bulan terakhir (workflow sinkron-spk-knowledge)
+  SPK_KNOWLEDGE_BULAN: ${SPK_KNOWLEDGE_BULAN:-24}
   WHATSAPP_API_BASE_URL: http://mock-whatsapp:8080
   WHATSAPP_GRAPH_VERSION: ${WHATSAPP_GRAPH_VERSION:-v23.0}
   WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}

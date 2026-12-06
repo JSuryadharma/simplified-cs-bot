@@ -1,4 +1,4 @@
-.PHONY: validate config up down restart ps logs import import-followup backup-workflow export-workflow doctor db-migrate db-init backup fix-perms
+.PHONY: validate config up down restart ps logs import import-followup import-spk sync-spk backup-workflow export-workflow doctor db-migrate db-init db-grant-savior backup fix-perms
 
 COMPOSE = docker compose --env-file .env
 # ID workflow di n8n (server: simplified-cs). Override: make export-workflow WORKFLOW_ID=...
@@ -44,17 +44,31 @@ backup-workflow:
 	$(COMPOSE) cp n8n:/tmp/wf-backup-$$ts backups/workflows_$$ts && \
 	ls -l backups/workflows_$$ts && echo "Backup workflow: backups/workflows_$$ts"
 
-# Impor + publish ulang semua workflow ke n8n (workflow utama + follow up order), lalu restart
+# Impor + publish ulang semua workflow ke n8n (workflow utama + follow up order + sinkron SPK), lalu restart
 # sekali agar aktif. Selalu backup workflow yang sedang jalan dulu (backup-workflow); impor batal
 # kalau backup gagal. Edit lewat UI n8n ikut tertimpa: ekspor dulu (make export-workflow) bila perlu.
 FOLLOWUP_FILE = workflows/follow-up-order.json
 FOLLOWUP_ID = follow-up-order
+SPK_FILE = workflows/sinkron-spk-knowledge.json
+SPK_ID = sinkron-spk-knowledge
 import: backup-workflow
 	$(COMPOSE) exec n8n n8n import:workflow --input=/$(WORKFLOW_FILE)
 	$(COMPOSE) exec n8n n8n import:workflow --input=/$(FOLLOWUP_FILE)
+	$(COMPOSE) exec n8n n8n import:workflow --input=/$(SPK_FILE)
 	$(COMPOSE) exec n8n n8n publish:workflow --id=$(WORKFLOW_ID)
 	$(COMPOSE) exec n8n n8n publish:workflow --id=$(FOLLOWUP_ID)
+	$(COMPOSE) exec n8n n8n publish:workflow --id=$(SPK_ID)
 	$(COMPOSE) restart n8n
+
+# Hanya workflow sinkron harian SPK SaViOr -> knowledge (workflow lain tidak disentuh).
+import-spk: backup-workflow
+	$(COMPOSE) exec n8n n8n import:workflow --input=/$(SPK_FILE)
+	$(COMPOSE) exec n8n n8n publish:workflow --id=$(SPK_ID)
+	$(COMPOSE) restart n8n
+
+# Jalankan sinkron SPK -> knowledge sekarang (tanpa menunggu jadwal 01.00).
+sync-spk:
+	$(COMPOSE) exec n8n n8n execute --id=$(SPK_ID)
 
 # Hanya workflow kirim follow up order (workflow utama tidak disentuh).
 import-followup: backup-workflow
@@ -80,6 +94,11 @@ SAVIOR_PG = docker exec -i savior-postgres psql -U savior -d savior -v ON_ERROR_
 # Sekali untuk database SaViOr baru: buat role n8n_bot (+ POSTGRES_USER bila belum ada) + skema bot dari db/*.sql
 db-init:
 	sh scripts/db-init.sh
+
+# Izin BACA SAJA ke kolom tabel SaViOr yang dipakai integrasi SPK (invoices, production_orders,
+# production_spk). Sekali per database; ulangi bila tabel SaViOr baru dibuat setelahnya.
+db-grant-savior:
+	sh scripts/db-grant-savior.sh
 
 # Terapkan satu file SQL bot ke database yang sudah ada: make db-migrate FILE=db/00x-....sql
 db-migrate:

@@ -224,6 +224,9 @@ BEGIN
     'message_text', trim(p_text),
     'recent_messages', v_recent,
     'orders', v_orders,
+    -- Projek produksi pelanggan ini di aplikasi SaViOr (SPK + progress), dicocokkan dari nomor WhatsApp
+    -- invoice. Kosong bila belum ada / izin baca tabel SaViOr belum diberikan (make db-grant-savior).
+    'projek_savior', bot.projek_savior(v_phone),
     'open_ticket_id', v_ticket.id,
     'open_ticket_code', v_ticket.code,
     'open_ticket_question', v_ticket.customer_question,
@@ -1060,6 +1063,156 @@ AS $$
     'gambar_dikutip', (SELECT g FROM j WHERE j.wa_message_id = nullif(trim(coalesce(p_context_id, '')), '')),
     'gambar_terakhir', (SELECT g FROM j WHERE j.sent_at > now() - interval '3 days' ORDER BY j.sent_at DESC LIMIT 1)
   )
+$$;
+
+-- ===================== Integrasi SPK aplikasi SaViOr (hanya baca) =====================
+-- Bot membaca tabel SaViOr di database yang sama (public.invoices, public.production_orders,
+-- public.production_spk) lewat fungsi SECURITY DEFINER milik role bot. Izin baca per kolom diberikan
+-- sekali oleh superuser SaViOr: make db-grant-savior (scripts/db-grant-savior.sh). Tanpa izin itu, atau
+-- bila tabel SaViOr belum ada, fungsi di bawah mengembalikan data kosong dan bot tetap berjalan.
+-- Data per pelanggan (progress projek) hanya dikembalikan untuk nomor WhatsApp yang cocok dan TIDAK
+-- disimpan di Qdrant; yang masuk Qdrant hanya rekap contoh projek tanpa nama/nomor pelanggan.
+
+-- Nomor WhatsApp format 62xxxxxxxxxx: "0812-..." / "+62 812 ..." / "812..." -> "62812..."
+CREATE OR REPLACE FUNCTION bot.phone_wa(p_phone text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+  SELECT CASE WHEN d LIKE '0%' THEN '62' || substr(d, 2) WHEN d LIKE '8%' THEN '62' || d ELSE d END
+  FROM (SELECT regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g') AS d) x
+$$;
+
+-- Ringkasan isi SPK (production_spk.data) yang aman dipakai bot: jenis, model, bahan, warna,
+-- sablon/bordir, posisi sablon, ukuran + qty. Catatan desain, nama/nomor punggung, label merk,
+-- dan gambar tidak ikut (bisa memuat nama orang atau merek pelanggan).
+CREATE OR REPLACE FUNCTION bot.spk_ringkas(p jsonb)
+RETURNS jsonb
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT jsonb_strip_nulls(jsonb_build_object(
+    'jenis_order', nullif(trim(p->>'jenisOrder'), ''),
+    'model', nullif(trim(p->>'model'), ''),
+    'bahan', nullif(trim(p->>'jenisBahan'), ''),
+    'warna', nullif(trim(p->>'warnaBahan'), ''),
+    'sablon', nullif(trim(p->>'jenisSablon'), ''),
+    'posisi_sablon', coalesce(
+      nullif(concat_ws(', ', VARIADIC ARRAY(
+        SELECT nullif(trim(e->>'posisi'), '')
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p->'sablonItems') = 'array' THEN p->'sablonItems' ELSE '[]'::jsonb END) e)), ''),
+      nullif(trim(p->>'posisiSablon'), '')),
+    'ukuran', nullif(concat_ws(', ', VARIADIC ARRAY(
+      SELECT trim(concat_ws(' ', nullif(trim(e->>'group'), ''), trim(e->>'size')))
+             || CASE WHEN coalesce(trim(e->>'qty'), '') <> '' THEN ': ' || trim(e->>'qty') ELSE '' END
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p->'sizes') = 'array' THEN p->'sizes' ELSE '[]'::jsonb END) e
+      WHERE coalesce(trim(e->>'size'), '') <> '')), '')
+  ))
+$$;
+
+-- Projek produksi milik SATU pelanggan (dicocokkan dari nomor WhatsApp di invoice SaViOr), dipanggil
+-- receive_customer. Projek yang masih jalan dulu (deadline terdekat), lalu yang selesai <= 365 hari.
+-- Dihitung langsung saat pesan masuk, jadi tahap/progress/telat selalu terbaru.
+CREATE OR REPLACE FUNCTION bot.projek_savior(p_phone text)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_phone text := bot.phone_wa(p_phone);
+  v_today date := (now() AT TIME ZONE 'Asia/Jakarta')::date;
+  v_out jsonb;
+BEGIN
+  IF length(v_phone) < 8 THEN
+    RETURN '[]'::jsonb;
+  END IF;
+  SELECT coalesce(jsonb_agg(x.j ORDER BY x.selesai, x.deadline), '[]'::jsonb) INTO v_out
+  FROM (
+    SELECT po.status = 'done' AS selesai, po.deadline,
+      jsonb_strip_nulls(jsonb_build_object(
+        'nama_projek', po.product_type,
+        'no_invoice', i.invoice_no,
+        'qty', po.quantity,
+        'status', CASE WHEN po.status = 'done' THEN 'selesai'
+                       WHEN coalesce(po.progress, 0) <= 0 THEN 'antri produksi'
+                       ELSE 'sedang dikerjakan' END,
+        'tahap', CASE WHEN po.status = 'done' THEN 'Selesai'
+                      WHEN coalesce(po.progress, 0) <= 0 THEN 'Antri potong'
+                      WHEN po.division = 'Packing' THEN 'QC, Packing'
+                      ELSE po.division END,
+        'progress_persen', po.progress,
+        'deadline', d.tgl,
+        'sisa_hari', CASE WHEN po.status <> 'done' AND d.tgl >= v_today THEN d.tgl - v_today END,
+        'telat', po.status <> 'done' AND d.tgl < v_today,
+        'telat_hari', CASE WHEN po.status <> 'done' AND d.tgl < v_today THEN v_today - d.tgl END,
+        'selesai_pada', CASE WHEN po.status = 'done' THEN (po.updated_at AT TIME ZONE 'Asia/Jakarta')::date END,
+        'spk', nullif(s.ringkas, '{}'::jsonb)
+      )) AS j
+    FROM public.production_orders po
+    JOIN public.invoices i ON i.id = po.invoice_id
+    CROSS JOIN LATERAL (SELECT (po.deadline AT TIME ZONE 'Asia/Jakarta')::date AS tgl) d
+    LEFT JOIN LATERAL (
+      SELECT bot.spk_ringkas(sp.data) AS ringkas
+      FROM public.production_spk sp
+      WHERE sp.production_order_id = po.id OR (sp.production_order_id IS NULL AND sp.invoice_id = po.invoice_id)
+      ORDER BY (sp.production_order_id IS NOT NULL) DESC, sp.updated_at DESC
+      LIMIT 1
+    ) s ON true
+    WHERE bot.phone_wa(i.whatsapp) = v_phone
+      AND po.status <> 'draft'
+      AND (po.status <> 'done' OR po.updated_at > now() - interval '365 days')
+    ORDER BY po.status = 'done', po.deadline
+    LIMIT 10
+  ) x;
+  RETURN v_out;
+EXCEPTION WHEN undefined_table OR undefined_column OR insufficient_privilege THEN
+  RETURN '[]'::jsonb;
+END
+$$;
+
+-- Sinkron harian SPK -> knowledge Qdrant (workflow n8n "Sinkron SPK ke Knowledge"): satu baris per SPK
+-- yang tidak draft dan diubah dalam p_bulan bulan terakhir, TANPA nama/nomor pelanggan, judul projek,
+-- invoice, catatan, atau gambar. Pengelompokan per jenis/model/bahan/sablon dilakukan di workflow.
+CREATE OR REPLACE FUNCTION bot_api.spk_knowledge(p_bulan integer DEFAULT 24)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = bot, public
+AS $$
+DECLARE
+  v_items jsonb;
+BEGIN
+  SELECT coalesce(jsonb_agg(t.j ORDER BY t.waktu DESC), '[]'::jsonb) INTO v_items
+  FROM (
+    SELECT DISTINCT ON (sp.id) sp.updated_at AS waktu,
+      jsonb_strip_nulls((bot.spk_ringkas(sp.data) - 'ukuran') || jsonb_build_object(
+        'spk_id', sp.id,
+        'ukuran', to_jsonb(ARRAY(
+          SELECT q.size FROM (
+            SELECT trim(e->>'size') AS size, min(o) AS o
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(sp.data->'sizes') = 'array' THEN sp.data->'sizes' ELSE '[]'::jsonb END) WITH ORDINALITY z(e, o)
+            WHERE coalesce(trim(e->>'size'), '') <> ''
+            GROUP BY 1
+          ) q ORDER BY q.o)),
+        'qty', po.quantity,
+        'selesai', po.status = 'done',
+        'bulan', to_char(sp.updated_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM')
+      )) AS j
+    FROM public.production_spk sp
+    JOIN public.production_orders po
+      ON po.id = sp.production_order_id OR (sp.production_order_id IS NULL AND po.invoice_id = sp.invoice_id)
+    WHERE po.status <> 'draft'
+      AND sp.updated_at > now() - make_interval(months => greatest(1, least(coalesce(p_bulan, 24), 120)))
+    ORDER BY sp.id, (po.id = sp.production_order_id) DESC NULLS LAST
+  ) t;
+  RETURN jsonb_build_object('ok', true, 'items', v_items, 'generated_at', now());
+EXCEPTION WHEN undefined_table OR undefined_column OR insufficient_privilege THEN
+  RETURN jsonb_build_object('ok', false, 'error', SQLERRM, 'items', '[]'::jsonb);
+END
 $$;
 
 GRANT USAGE ON SCHEMA bot_api TO n8n_bot;

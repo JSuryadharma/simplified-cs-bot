@@ -1,0 +1,410 @@
+[
+  {
+    "id": "sinkron-spk-knowledge",
+    "name": "Sinkron SPK ke Knowledge",
+    "active": false,
+    "versionId": "5c0a1d2e-3f40-4a5b-8c6d-7e8f9a0b5c01",
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {
+          "content": "# Sinkron SPK SaViOr ke knowledge (harian)\n\nSetiap hari pukul 01.00 (zona workflow Asia/Jakarta) data SPK aplikasi SaViOr dibaca lewat rpc `spk_knowledge` (PostgREST, hanya baca, **tanpa nama/nomor pelanggan, judul projek, invoice, catatan, atau gambar**), dikelompokkan per jenis + model + bahan + sablon, di-embed (OpenRouter), lalu ditulis ke Qdrant sebagai knowledge `contoh_projek` (source `savior_spk`). Point savior_spk yang kelompoknya sudah tidak ada dihapus.\n\nProgress projek per pelanggan TIDAK disimpan di Qdrant: dibaca langsung dari database saat pesan masuk (receive_customer -> projek_savior, dicocokkan dari nomor WhatsApp invoice).\n\nSyarat: `make db-grant-savior` sekali (izin baca kolom tabel SaViOr). Bila izin belum ada, eksekusi gagal di *Gagal Baca SPK* dan knowledge lama tidak dihapus.\n\nKode node *Bangun Knowledge SPK*: workflows/snippets/spk-ke-knowledge.js (node scripts/sync-snippets.mjs). Jendela data: env SPK_KNOWLEDGE_BULAN (default 24 bulan).",
+          "height": 420,
+          "width": 620,
+          "color": 5
+        },
+        "id": "00000000-0000-4000-8000-0000005c0001",
+        "name": "CATATAN - Sinkron SPK SaViOr",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          -80,
+          -480
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "cronExpression",
+                "expression": "0 1 * * *"
+              }
+            ]
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000005c0002",
+        "name": "Setiap Hari 01.00",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "parameters": {},
+        "id": "00000000-0000-4000-8000-0000005c0003",
+        "name": "Jalankan Manual",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          192
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{$env.DB_API_URL + \"/rpc/spk_knowledge\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ p_bulan: Number($env.SPK_KNOWLEDGE_BULAN || 24) }) }}",
+          "options": {
+            "timeout": 30000,
+            "response": {
+              "response": {
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000005c0004",
+        "name": "DB Data SPK",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          256,
+          96
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// Bangun Knowledge SPK: ubah baris SPK dari aplikasi SaViOr (rpc bot_api.spk_knowledge, sudah tanpa\n// nama/nomor pelanggan, judul projek, invoice, catatan, dan gambar) menjadi dokumen knowledge Qdrant\n// \"contoh_projek\": satu dokumen per jenis + model + bahan + sablon, berisi rekap berapa kali dibuat,\n// warna dan ukuran yang pernah dipakai, kisaran jumlah pcs, dan bulan terakhir. Dipakai bot untuk\n// menjawab \"pernah bikin ...?\" / contoh projek, dan produk baru ikut masuk daftar produk_tersedia.\n// Id point tetap (hash kunci kelompok), jadi sinkron ulang menimpa point yang sama; point savior_spk\n// yang kelompoknya sudah tidak ada dihapus oleh node \"Hapus Knowledge SPK Lama\".\n// Sumber kode untuk node Code \"Bangun Knowledge SPK\" di workflows/sinkron-spk-knowledge.json\n// (tempel ulang dengan: node scripts/sync-snippets.mjs; tes: node tests/spk-knowledge.test.mjs).\nconst crypto = require('crypto');\nconst raw = $input.first().json;\nconst res = Array.isArray(raw) ? (raw[0] ?? {}) : (raw?.result && Object.keys(raw).length === 1 ? raw.result : raw);\nif (!res || res.ok !== true || !Array.isArray(res.items)) {\n  // Izin baca SaViOr belum diberikan (make db-grant-savior), tabel belum ada, atau db-api gagal:\n  // knowledge lama TIDAK dihapus.\n  return [{ json: { ok: false, error: String(res?.error || res?.message || 'rpc spk_knowledge gagal'), docs: [], texts: [], ids: [] } }];\n}\nconst MAKS_DOKUMEN = 80;\nconst BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];\nconst PRODUK = ['jaket', 'kaos', 'hoodie', 'sweater', 'crewneck', 'polo', 'kemeja', 'seragam', 'jersey', 'varsity', 'celana', 'rompi', 'topi', 'tote', 'apron', 'lanyard', 'jas', 'kaos kaki'];\nconst bersih = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim().slice(0, 80);\nconst kunciTeks = (s) => bersih(s).toLowerCase();\n// Huruf kapital di awal tiap kata, kecuali singkatan/kode (DTF, 30s, PE) yang ditulis apa adanya\nconst rapi = (s) => bersih(s).split(' ').map((w) => /[A-Z]{2,}|\\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');\nconst produkPendek = (jenis, model) => {\n  const t = `${jenis} ${model}`.toLowerCase().replace(/t-?shirt|\\btee\\b/g, 'kaos').replace(/jacket/g, 'jaket');\n  return PRODUK.find((p) => new RegExp(`\\\\b${p}\\\\b`).test(t)) || kunciTeks(jenis).split(' ')[0] || '';\n};\n// Nilai yang paling sering dipakai (penulisan asli), untuk tampilan kelompok\nconst terbanyak = (list) => {\n  const hitung = new Map();\n  for (const v of list.map(bersih).filter(Boolean)) hitung.set(v, (hitung.get(v) || 0) + 1);\n  return [...hitung.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';\n};\nconst unik = (list, maks) => {\n  const out = [];\n  for (const v of list.map(bersih).filter(Boolean)) if (!out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);\n  return out.slice(0, maks);\n};\nconst uuidDari = (teks) => {\n  const h = crypto.createHash('sha1').update(teks).digest('hex');\n  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${h.slice(18, 20)}-${h.slice(20, 32)}`;\n};\n\nconst kelompok = new Map();\nfor (const r of res.items) {\n  const jenis = bersih(r.jenis_order) || bersih(r.model);\n  if (!jenis) continue;\n  const kunci = [jenis, r.model, r.bahan, r.sablon].map(kunciTeks).join('|');\n  if (!kelompok.has(kunci)) kelompok.set(kunci, []);\n  kelompok.get(kunci).push(r);\n}\n\nconst hariIni = new Date().toISOString().slice(0, 10);\nconst docs = [...kelompok.entries()].map(([kunci, rows]) => {\n  const jenis = rapi(terbanyak(rows.map((r) => r.jenis_order || r.model)));\n  const model = terbanyak(rows.map((r) => r.model));\n  const bahan = terbanyak(rows.map((r) => r.bahan));\n  const sablon = terbanyak(rows.map((r) => r.sablon));\n  const warna = unik(rows.flatMap((r) => String(r.warna || '').split(/[,/]| dan /)), 8);\n  const posisi = unik(rows.flatMap((r) => String(r.posisi_sablon || '').split(',')), 5);\n  const ukuran = unik(rows.flatMap((r) => (Array.isArray(r.ukuran) ? r.ukuran : [])), 12);\n  const qty = rows.map((r) => Number(r.qty) || 0).filter((n) => n > 0);\n  const selesai = rows.filter((r) => r.selesai === true).length;\n  const terakhir = rows.map((r) => String(r.bulan || '')).filter(Boolean).sort().pop() || '';\n  const [th, bl] = terakhir.split('-');\n  const produk = produkPendek(jenis, model);\n  const judul = [jenis, model && !kunciTeks(jenis).includes(kunciTeks(model)) ? `model ${model}` : '', bahan ? `bahan ${bahan}` : '', sablon ? `${/bordir/i.test(sablon) ? '' : 'sablon '}${sablon}` : '']\n    .filter(Boolean).join(', ');\n  const kalimat = [\n    `Contoh projek yang pernah dikerjakan SaViOr: ${judul}.`,\n    warna.length ? `Warna yang pernah dibuat: ${warna.join(', ')}.` : '',\n    posisi.length ? `Posisi sablon/bordir: ${posisi.join(', ')}.` : '',\n    ukuran.length ? `Ukuran yang pernah dibuat: ${ukuran.join(', ')}.` : '',\n    `Sudah dikerjakan ${rows.length} projek${selesai ? ` (${selesai} selesai)` : ''}` +\n      (qty.length ? `, ${Math.min(...qty) === Math.max(...qty) ? `${qty[0]} pcs` : `${Math.min(...qty)} sampai ${Math.max(...qty)} pcs`} per projek` : '') +\n      (th && bl ? `, terakhir ${BULAN[Number(bl) - 1] || bl} ${th}` : '') + '.',\n  ].filter(Boolean);\n  return {\n    id: uuidDari(`savior_spk:${kunci}`),\n    jumlah: rows.length,\n    terakhir,\n    text: kalimat.join(' '),\n    payload: {\n      content_type: 'contoh_projek',\n      category: 'contoh_projek',\n      source: 'savior_spk',\n      auto_reply: true,\n      valid_from: hariIni,\n      produk,\n      products: produk ? [produk] : [],\n      jenis_order: jenis,\n      model,\n      bahan,\n      sablon,\n      warna,\n      jumlah_projek: rows.length,\n      tags: unik([produk, jenis, model, bahan, sablon], 6),\n      text: kalimat.join(' '),\n    },\n  };\n})\n  // Paling sering dan paling baru dulu; dibatasi supaya knowledge toko tidak tenggelam\n  .sort((a, b) => b.jumlah - a.jumlah || b.terakhir.localeCompare(a.terakhir))\n  .slice(0, MAKS_DOKUMEN)\n  .map(({ id, text, payload }) => ({ id, text, payload }));\n\nreturn [{ json: { ok: true, spk: res.items.length, docs, texts: docs.map((d) => d.text), ids: docs.map((d) => d.id) } }];"
+        },
+        "id": "00000000-0000-4000-8000-0000005c0005",
+        "name": "Bangun Knowledge SPK",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          512,
+          96
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "00000000-0000-4000-8000-0000005c0101",
+                "leftValue": "={{ $json.ok }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "00000000-0000-4000-8000-0000005c0006",
+        "name": "Data SPK Terbaca?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          768,
+          96
+        ]
+      },
+      {
+        "parameters": {
+          "errorMessage": "={{ 'Data SPK SaViOr tidak terbaca: ' + $json.error + '. Jalankan make db-grant-savior lalu ulangi. Knowledge lama tidak diubah.' }}"
+        },
+        "id": "00000000-0000-4000-8000-0000005c0007",
+        "name": "Gagal Baca SPK",
+        "type": "n8n-nodes-base.stopAndError",
+        "typeVersion": 1,
+        "position": [
+          1024,
+          288
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "00000000-0000-4000-8000-0000005c0102",
+                "leftValue": "={{ $json.docs.length }}",
+                "rightValue": 0,
+                "operator": {
+                  "type": "number",
+                  "operation": "gt"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "00000000-0000-4000-8000-0000005c0008",
+        "name": "Ada Dokumen SPK?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1024,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{$env.OPENROUTER_BASE_URL + \"/embeddings\"}}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Bearer {{$env.OPENROUTER_API_KEY}}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ model: $env.OPENROUTER_EMBEDDING_MODEL, input: $json.texts }) }}",
+          "options": {
+            "timeout": 120000
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000005c0009",
+        "name": "Embedding Knowledge SPK",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1280,
+          -96
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// Gabungkan dokumen knowledge SPK dengan vektor embedding (urutan sama dengan input).\nconst src = $('Bangun Knowledge SPK').first().json;\nconst data = [...($input.first().json.data || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));\nif (data.length !== src.docs.length) throw new Error(`jumlah embedding (${data.length}) beda dengan jumlah dokumen (${src.docs.length})`);\nreturn [{ json: { points: src.docs.map((d, i) => ({ id: d.id, vector: data[i].embedding, payload: d.payload })) } }];"
+        },
+        "id": "00000000-0000-4000-8000-0000005c0010",
+        "name": "Buat Points SPK",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1536,
+          -96
+        ]
+      },
+      {
+        "parameters": {
+          "method": "PUT",
+          "url": "={{$env.QDRANT_URL + \"/collections/\" + $env.QDRANT_COLLECTION + \"/points?wait=true\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ points: $json.points }) }}",
+          "options": {
+            "timeout": 60000
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000005c0011",
+        "name": "Upsert Knowledge SPK",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1792,
+          -96
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{$env.QDRANT_URL + \"/collections/\" + $env.QDRANT_COLLECTION + \"/points/delete?wait=true\"}}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ filter: { must: [{ key: 'source', match: { value: 'savior_spk' } }], must_not: $('Bangun Knowledge SPK').first().json.ids.length ? [{ has_id: $('Bangun Knowledge SPK').first().json.ids }] : [] } }) }}",
+          "options": {
+            "timeout": 60000
+          }
+        },
+        "id": "00000000-0000-4000-8000-0000005c0012",
+        "name": "Hapus Knowledge SPK Lama",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          2048,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "const src = $('Bangun Knowledge SPK').first().json;\nreturn [{ json: { ok: true, spk_dibaca: src.spk, dokumen_knowledge: src.docs.length, collection: $env.QDRANT_COLLECTION, selesai: new Date().toISOString() } }];"
+        },
+        "id": "00000000-0000-4000-8000-0000005c0013",
+        "name": "Ringkasan Sinkron SPK",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2304,
+          0
+        ]
+      }
+    ],
+    "connections": {
+      "Setiap Hari 01.00": {
+        "main": [
+          [
+            {
+              "node": "DB Data SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Jalankan Manual": {
+        "main": [
+          [
+            {
+              "node": "DB Data SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "DB Data SPK": {
+        "main": [
+          [
+            {
+              "node": "Bangun Knowledge SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bangun Knowledge SPK": {
+        "main": [
+          [
+            {
+              "node": "Data SPK Terbaca?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Data SPK Terbaca?": {
+        "main": [
+          [
+            {
+              "node": "Ada Dokumen SPK?",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Gagal Baca SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Ada Dokumen SPK?": {
+        "main": [
+          [
+            {
+              "node": "Embedding Knowledge SPK",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Hapus Knowledge SPK Lama",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Embedding Knowledge SPK": {
+        "main": [
+          [
+            {
+              "node": "Buat Points SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Buat Points SPK": {
+        "main": [
+          [
+            {
+              "node": "Upsert Knowledge SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Upsert Knowledge SPK": {
+        "main": [
+          [
+            {
+              "node": "Hapus Knowledge SPK Lama",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Hapus Knowledge SPK Lama": {
+        "main": [
+          [
+            {
+              "node": "Ringkasan Sinkron SPK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "timezone": "Asia/Jakarta",
+      "saveDataErrorExecution": "all",
+      "saveDataSuccessExecution": "all",
+      "saveManualExecutions": true,
+      "callerPolicy": "workflowsFromSameOwner"
+    },
+    "staticData": null,
+    "meta": null,
+    "pinData": {},
+    "tags": []
+  }
+]
