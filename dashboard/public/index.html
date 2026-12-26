@@ -107,7 +107,7 @@
     </div>
   </section>
   <section class="view orders" id="view-orders">
-    <div class="orders-wrap">
+    <div class="orders-wrap narrow">
       <div class="toolbar">
         <h1 class="page-title">Order</h1>
         <label>Bulan <input type="month" id="monthPicker"></label>
@@ -115,21 +115,31 @@
       </div>
       <div class="kpis">
         <div class="kpi"><div class="label">Order bulan ini</div><div class="value" id="kpiOrders">–</div><div class="note" id="kpiOrdersNote"></div></div>
-        <div class="kpi"><div class="label">Dikonfirmasi pelanggan</div><div class="value" id="kpiConfirmed">–</div><div class="note">ada pesan pelanggan setelah order</div></div>
+        <div class="kpi"><div class="label">Dikonfirmasi</div><div class="value" id="kpiConfirmed">–</div><div class="note">ada pesan setelah order</div></div>
         <div class="kpi"><div class="label">Order tanggal terpilih</div><div class="value" id="kpiDay">–</div><div class="note" id="kpiDayNote"></div></div>
         <div class="kpi"><div class="label">Pcs tanggal terpilih</div><div class="value" id="kpiPcs">–</div><div class="note" id="kpiPcsNote"></div></div>
       </div>
-      <div class="grid2">
-        <div class="card">
-          <h2>Order per tanggal</h2>
-          <div class="hint" id="monthHint">Bulan berjalan</div>
-          <div class="chart-box"><canvas id="chartMonth"></canvas></div>
+      <div class="card">
+        <div class="day-head"><h2>Order per tanggal</h2><span class="muted" id="monthHint">Bulan berjalan</span></div>
+        <div class="chart-box"><canvas id="chartMonth"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="day-head">
+          <div class="filters seg" id="dayTabs">
+            <button class="filter active" data-day="current">Tanggal terpilih</button>
+            <button class="filter" data-day="previous">Hari sebelumnya</button>
+          </div>
         </div>
-        <div class="card">
-          <h2>Tanggal terpilih vs kemarin</h2>
-          <div class="hint">Jumlah order</div>
-          <div class="chart-box"><canvas id="chartCompare"></canvas></div>
-        </div>
+        <div id="colCurrent"><div class="empty">Memuat…</div></div>
+        <div id="colPrevious" hidden></div>
+      </div>
+      <div class="card">
+        <h2>Rincian per tanggal</h2>
+        <div class="hint">Hanya tanggal yang punya order</div>
+        <div class="table-scroll day-rows"><table>
+          <thead><tr><th>Tanggal</th><th class="num">Order</th><th class="num">Dikonfirmasi</th><th class="num">Nilai</th></tr></thead>
+          <tbody id="monthRows"><tr><td colspan="4" class="empty">Memuat…</td></tr></tbody>
+        </table></div>
       </div>
       <div class="card">
         <div class="day-head"><h2>Ringkasan order oleh AI</h2>
@@ -140,18 +150,6 @@
           </div></div>
         <div class="hint">Pengganti perintah WhatsApp /pesanan. Dibuat di n8n dan hanya tampil di sini.</div>
         <div id="orderSummary"></div>
-      </div>
-      <div class="grid-half">
-        <div class="card" id="colCurrent"><div class="empty">Memuat…</div></div>
-        <div class="card" id="colPrevious"><div class="empty">Memuat…</div></div>
-      </div>
-      <div class="card">
-        <h2>Rincian per tanggal</h2>
-        <div class="hint">Hanya tanggal yang punya order</div>
-        <div class="table-scroll"><table>
-          <thead><tr><th>Tanggal</th><th class="num">Order</th><th class="num">Dikonfirmasi</th><th class="num">Nilai</th></tr></thead>
-          <tbody id="monthRows"><tr><td colspan="4" class="empty">Memuat…</td></tr></tbody>
-        </table></div>
       </div>
     </div>
   </section>
@@ -229,7 +227,6 @@ const STATUS = { waiting_owner: 'Menunggu owner', owner_replied: 'Belum terkirim
 
 const state = { tickets: [], selected: null, filter: 'open', query: '', health: null, ordersLoaded: false, recs: {}, attach: {} };
 let chartMonth = null;
-let chartCompare = null;
 
 function toast(text, type) {
   const el = $('#toast');
@@ -699,15 +696,15 @@ async function resend(t) {
 /* ---------- Orders ---------- */
 // Warna grafik diambil dari token tema, jadi dibaca ulang setiap menggambar.
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-function chartOptions(legend = true) {
+function chartOptions() {
   const color = cssVar('--muted');
   return {
     responsive: true,
     maintainAspectRatio: false,
-    plugins: { legend: { display: legend, position: 'bottom', labels: { color, boxWidth: 10, boxHeight: 10, usePointStyle: true, font: { size: 11 } } } },
+    plugins: { legend: { display: false }, tooltip: { displayColors: false } },
     scales: {
-      y: { beginAtZero: true, ticks: { color, precision: 0, font: { size: 11 } }, grid: { color: cssVar('--chart-grid') }, border: { display: false } },
-      x: { grid: { display: false }, ticks: { color, font: { size: 10 } } },
+      y: { beginAtZero: true, ticks: { color, precision: 0, maxTicksLimit: 4, font: { size: 11 } }, grid: { color: cssVar('--chart-grid') }, border: { display: false } },
+      x: { grid: { display: false }, border: { display: false }, ticks: { color, maxRotation: 0, autoSkipPadding: 8, font: { size: 11 } } },
     },
   };
 }
@@ -721,16 +718,16 @@ async function loadMonth() {
   $('#kpiConfirmed').textContent = fmt.format(data.confirmed_orders || 0);
   const days = data.days || [];
   if (chartMonth) chartMonth.destroy();
+  const options = chartOptions();
+  options.interaction = { mode: 'index', intersect: false };
+  options.plugins.tooltip.callbacks = { afterBody: (items) => 'Dikonfirmasi: ' + fmt.format(days[items[0].dataIndex].confirmed) };
   chartMonth = new Chart($('#chartMonth'), {
     type: 'bar',
     data: {
       labels: days.map((d) => String(d.date).slice(8)),
-      datasets: [
-        { label: 'Order', data: days.map((d) => d.orders), backgroundColor: cssVar('--chart-main'), borderRadius: 4, barPercentage: 0.75 },
-        { label: 'Dikonfirmasi', data: days.map((d) => d.confirmed), backgroundColor: cssVar('--chart-alt'), borderRadius: 4, barPercentage: 0.75 },
-      ],
+      datasets: [{ label: 'Order', data: days.map((d) => d.orders), backgroundColor: cssVar('--chart-main'), borderRadius: 4, maxBarThickness: 14 }],
     },
-    options: chartOptions(),
+    options,
   });
   $('#monthRows').innerHTML = days.filter((d) => d.orders > 0 || d.confirmed > 0).map((d) =>
     '<tr><td>' + new Date(d.date + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' }) + '</td>' +
@@ -738,40 +735,31 @@ async function loadMonth() {
   ).join('') || '<tr><td colspan="4" class="empty">Belum ada order pada bulan ini.</td></tr>';
 }
 
-function renderDay(container, data, title) {
+function renderDay(container, data) {
   const rows = data.rows.length
-    ? '<div class="table-scroll"><table><thead><tr><th>Order</th><th>Item</th><th class="num">Pcs</th><th>Tipe</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>' +
+    ? '<div class="table-scroll"><table class="order-table"><thead><tr><th>Order</th><th>Item</th><th class="num">Pcs</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>' +
       data.rows.map((r) =>
-        '<tr><td>' + esc(r.order_number) + '<div class="muted" style="font-size:11.5px">' + esc(r.customer_name || '') + '</div></td>' +
-        '<td>' + esc(r.title) + (r.detail ? '<div class="muted" style="font-size:11.5px">' + esc(r.detail) + '</div>' : '') + '</td><td class="num">' + fmt.format(r.pcs) + '</td><td>' + esc(r.type) + '</td>' +
-        '<td class="num">' + fmtRp(r.line_total) + '</td><td>' + esc(r.status) + '</td></tr>').join('') +
+        '<tr><td class="nowrap">' + esc(r.order_number) + '<div class="sub">' + esc(r.customer_name || '') + '</div></td>' +
+        '<td>' + esc(r.title) + '<div class="sub">' + esc([r.type, r.detail].filter(Boolean).join(' · ')) + '</div></td><td class="num">' + fmt.format(r.pcs) + '</td>' +
+        '<td class="num nowrap">' + fmtRp(r.line_total) + '</td><td><span class="badge ' + (r.status === 'baru' ? 'waiting_owner' : r.status === 'dibatalkan' ? 'cancelled' : 'resolved') + '">' + esc(r.status) + '</span></td></tr>').join('') +
       '</tbody></table></div>'
     : '<div class="empty">Tidak ada order.</div>';
+  const summary = [fmt.format(data.total_orders) + ' order', fmt.format(data.total_pcs) + ' pcs', fmtRp(data.total_value),
+    ...data.by_type.map((x) => x.type + ' ' + fmt.format(x.pcs))].join(' · ');
   container.innerHTML =
-    '<div class="day-head"><h2>' + esc(title) + '</h2><span class="muted">' +
-      new Date(data.date + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' }) + '</span></div>' +
-    '<div class="chips"><span class="chip">' + fmt.format(data.total_orders) + ' order</span><span class="chip">' + fmt.format(data.total_pcs) + ' pcs</span><span class="chip">' + fmtRp(data.total_value) + '</span>' +
-      data.by_type.map((x) => '<span class="chip">' + esc(x.type) + ' · ' + fmt.format(x.pcs) + '</span>').join('') + '</div>' + rows;
+    '<div class="day-summary"><b>' + new Date(data.date + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' }) + '</b>' +
+    '<span class="muted">' + esc(summary) + '</span></div>' + rows;
 }
 
 async function loadOrders() {
   const date = $('#datePicker').value || localDate();
   const data = await api('api/orders?date=' + date);
-  renderDay($('#colCurrent'), data.current, 'Tanggal terpilih');
-  renderDay($('#colPrevious'), data.previous, 'Hari sebelumnya');
+  renderDay($('#colCurrent'), data.current);
+  renderDay($('#colPrevious'), data.previous);
   $('#kpiDay').textContent = fmt.format(data.current.total_orders);
   $('#kpiDayNote').textContent = fmtRp(data.current.total_value) + ' · kemarin ' + fmt.format(data.previous.total_orders);
   $('#kpiPcs').textContent = fmt.format(data.current.total_pcs);
   $('#kpiPcsNote').textContent = 'kemarin ' + fmt.format(data.previous.total_pcs) + ' pcs';
-  if (chartCompare) chartCompare.destroy();
-  chartCompare = new Chart($('#chartCompare'), {
-    type: 'bar',
-    data: {
-      labels: [data.previous.date.slice(5), data.current.date.slice(5)],
-      datasets: [{ label: 'Order', data: [data.previous.total_orders, data.current.total_orders], backgroundColor: [cssVar('--chart-alt'), cssVar('--chart-main')], borderRadius: 4, barPercentage: 0.5 }],
-    },
-    options: chartOptions(false),
-  });
 }
 
 async function loadOrdersView() {
@@ -1470,6 +1458,13 @@ function init() {
   $('#monthPicker').addEventListener('change', () => loadMonth().catch((err) => toast(err.message, 'err')));
   $('#datePicker').addEventListener('change', () => loadOrders().catch((err) => toast(err.message, 'err')));
   $('#orderSummaryBtn').addEventListener('click', loadOrderSummary);
+  $('#dayTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-day]');
+    if (!b) return;
+    $('#dayTabs').querySelectorAll('.filter').forEach((x) => x.classList.toggle('active', x === b));
+    $('#colCurrent').hidden = b.dataset.day !== 'current';
+    $('#colPrevious').hidden = b.dataset.day !== 'previous';
+  });
   $('#summaryFilter').addEventListener('change', (e) => { $('#summaryPhone').hidden = e.target.value !== 'phone'; });
   $('#refreshBtn').addEventListener('click', () => {
     loadHealth();
