@@ -48,6 +48,9 @@ const SCORE_THRESHOLD = Number(process.env.QDRANT_SCORE_THRESHOLD || 0.6);
 const KNOWLEDGE_DATASET_PATH = process.env.KNOWLEDGE_DATASET_PATH || '';
 const IMAGE_FILE = /^[\w .()+-]{1,180}\.(jpe?g|png|webp)$/i;
 
+// Aset dashboard yang boleh diminta browser (selain index.html).
+const STATIC_FILES = { '/app.css': 'text/css; charset=utf-8', '/logo.svg': 'image/svg+xml' };
+
 const STATUS_LABELS = {
   waiting_owner: 'Menunggu owner',
   owner_replied: 'Sudah dibalas owner',
@@ -509,6 +512,12 @@ const server = http.createServer(async (req, res) => {
         'content-length': html.length,
       });
       return res.end(html);
+    }
+
+    if (req.method === 'GET' && Object.hasOwn(STATIC_FILES, path)) {
+      const file = await readFile(join(__dirname, 'public', path.slice(1)));
+      res.writeHead(200, { 'content-type': STATIC_FILES[path], 'content-length': file.length, 'cache-control': 'no-cache' });
+      return res.end(file);
     }
 
     if (req.method === 'GET' && path === '/api/health') {
